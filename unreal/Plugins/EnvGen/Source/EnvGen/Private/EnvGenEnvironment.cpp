@@ -39,6 +39,7 @@ namespace
 	// A bright moon, and how far under a meter reading night is exposed.
 	constexpr double MoonLux = 0.25;
 	constexpr double NightUnderStops = 2.0;
+	constexpr double ShadeStops = 3.0;
 
 	double AirMass(double ElevationDeg)
 	{
@@ -208,7 +209,8 @@ void AEnvGenEnvironment::Apply()
 			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Moon;
 			Post->Settings.bOverride_AutoExposureMinBrightness = true;
 			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
-			Post->Settings.AutoExposureMinBrightness = float(Ev);
+			// In shade the camera may open up to this far below the open-ground exposure, as the build allows.
+			Post->Settings.AutoExposureMinBrightness = float(Ev - ShadeStops);
 			Post->Settings.AutoExposureMaxBrightness = float(Ev);
 		}
 	}

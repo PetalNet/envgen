@@ -26,6 +26,10 @@ GROWTH_SETTINGS = {
     "density_range": [1.0, 1.0],
     "height_range": [0.85, 1.5],
     "relief_m": 6.0,
+    # A wood, not a tree: canopy over this share of the ground within woodland_reach_m, over at least this area.
+    "woodland_cover": 0.6,
+    "woodland_reach_m": 6.0,
+    "woodland_min_m2": 2000.0,
 }
 
 # November campus JPEG proxies, not absolute albedo or measurements of the September build site.
@@ -92,6 +96,18 @@ def placement_support(grass: np.ndarray, cell_m: float) -> np.ndarray:
     return ndimage.distance_transform_edt(inside) * cell_m >= clearance
 
 
+def woodland(canopy: np.ndarray, cell_m: float) -> np.ndarray:
+    """Cells on the floor of a wood: closed canopy all around, over an area no single crown covers."""
+    covered = ndimage.gaussian_filter((canopy > 2).astype(np.float32), GROWTH_SETTINGS["woodland_reach_m"] / cell_m)
+    closed = covered > GROWTH_SETTINGS["woodland_cover"]
+    patches, count = ndimage.label(closed)
+    if not count:
+        return closed
+    sizes = np.bincount(patches.ravel()) * cell_m**2
+    sizes[0] = 0
+    return (sizes >= GROWTH_SETTINGS["woodland_min_m2"])[patches]
+
+
 def growth(
     grass: np.ndarray,
     log_ratio: np.ndarray,
@@ -131,6 +147,10 @@ def growth(
     # Fractional engine placement alone still puts full-sized tufts on path-majority cells.
     # Keep every grass-majority cell at its original density; stop support on the path side.
     support = placement_support(grass, cell_m)
+    # The floor of a wood is leaf litter: no sward grows in its shade. Height zero marks it for the ground's finish.
+    wood = woodland(canopy, cell_m)
+    support = support & ~wood
+    height = np.where(wood, 0.0, height)
     packed = np.stack([density * support, tall * support, height / 2])
     return packed.astype(np.float32), {
         "settings": GROWTH_SETTINGS,
@@ -138,7 +158,9 @@ def growth(
         "density_p5_p95": np.percentile(density[support], [5, 95]).tolist() if support.any() else [],
         "height_multiplier_p5_p95": np.percentile(height[inside], [5, 95]).tolist() if inside.any() else [],
         "source": "de-shadowed photo detail ratio, surface weights, canopy height and terrain elevation",
+        "woodland_share": float(wood.mean()),
         "priors": [
+            "prior: under closed woodland the ground is leaf litter and grows no sward",
             "prior: relative green/red photo contrast maps to turf height, not a measured mowing height",
             "prior: grass grows taller within 2 m of a surface edge and under canopy higher than 2 m",
             "prior: local hollows favour growth; relief is terrain minus its 6 m low-pass",

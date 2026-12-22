@@ -2565,6 +2565,32 @@ return float4(dx,dy);
 			if (Layer.Name == GrassLayer)
 			{
 				SurfaceAlbedo = LawnSurface(Material, Albedo, MacroAlbedo, Lawn, TileCoords, LawnBlend, Manifest);
+				if (Growth)
+				{
+					// The growth map marks the floor of a wood with height zero: there the finish is leaf litter,
+					// the scan's own pattern in the colour of fallen leaves, mottled over a few metres.
+					UMaterialExpressionCustom* Litter = Node<UMaterialExpressionCustom>(Material, -100, Y - 500);
+					Litter->OutputType = CMOT_Float3;
+					Litter->Inputs.Empty();
+					for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Lawn"), SurfaceAlbedo),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Pattern"), Structure),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Growth"), Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, Y - 600)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
+					{
+						FCustomInput& Input = Litter->Inputs.AddDefaulted_GetRef();
+						Input.InputName = Pair.Key;
+						Input.Input.Connect(0, Pair.Value);
+					}
+					Litter->Code = TEXT(R"(float wood=1-smoothstep(0.05,0.35,Growth.b);
+float2 p=Here.xy/230.0; float2 i=floor(p), f=frac(p); f=f*f*(3-2*f);
+#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+float n=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y);
+#undef H
+float luma=dot(Pattern,float3(0.3,0.6,0.1));
+float3 leaf=lerp(float3(0.105,0.070,0.040),float3(0.150,0.105,0.055),n)*clamp(1+(luma-1)*2.2,0.35,1.9);
+return lerp(Lawn,leaf,wood);)");
+					SurfaceAlbedo = Litter;
+				}
 			}
 
 			UMaterialExpression* NormalNear = Sample(Material, Layer.Normal, Repeat, SAMPLERTYPE_Normal, Y + 500);
