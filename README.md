@@ -1,29 +1,65 @@
 # envgen
 
-Builds a game-ready Unreal environment from data: give it a site boundary and public elevation and
-imagery, and it regenerates the level from scratch.
+Builds a game-ready Unreal Engine map of a real place from public data, with one command.
+
+```sh
+envgen build --lat 39.5 --lon -98.35 --size site --name plains
+```
+
+Give it a point anywhere in the contiguous United States. It finds elevation, lidar, aerial imagery, canopy
+height, satellite reflectance and building outlines for that point, builds the terrain, ground, vegetation and
+buildings from them, has the Unreal editor build the level, and writes the result to a library of environments.
+Where the data is silent it infers something plausible: the aim is a place that looks real, not a survey.
 
 Evidence seeds the shape of the ground, the colour that varies over tens of metres, and what the photo shows
-between neighbouring half-metre cells (the detail ratio below). The engine generates everything finer, the same way
-everywhere, so quality does not change where one data source ends.
+between neighbouring half-metre cells. The engine generates everything finer, the same way everywhere, so quality
+does not change where one data source ends.
 
-This slice covers the thinnest end-to-end path: site file → elevation → heightmap → Landscape with
-one grass layer tinted by a low-pass colour map → collision, a walking pawn, sun and sky, and scripted
-tours that measure frame times. It proves the pipeline, scale, collision and the measuring harness.
-It does not attempt the final look.
+## Commands
+
+| Command                                             | What it does                                                    |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| `envgen build --lat LAT --lon LON [--size] [--name]` | every stage, from the point to a package in the library         |
+| `envgen build site.json --name NAME`                | the same for a hand-written site, for example with your own survey |
+| `envgen build site.json --out build/`               | the data stages only                                            |
+| `envgen list`, `envgen info NAME`                   | what is in the library                                          |
+| `envgen doctor`                                     | whether this machine can build                                  |
+
+`--size` is a side in metres or a preset (`field` 504 m, `site` 1008 m, `district` 4032 m, `region` 10080 m).
+`--date YYYY-MM` sets how the map looks when first loaded, `--seed` fixes everything invented, `--until` stops after
+a stage (`resolve`, `data`, `level`, `package`), and a run that stops resumes where it was. Work, the download cache
+and the library live under `ENVGEN_HOME` (default `~/envgen`), outside this repository.
+
+A build needs Windows, Unreal Engine 5.8 or newer installed from the Epic launcher, Python 3.12 and about 40 GB of
+free disk. Maps are made for the team that builds them: by default a build may use sources whose terms allow internal
+use only, and records that in the package. `--distributable` restricts it to sources that allow passing the map on.
+
+## The environment package
+
+```
+<library>/<name>/
+    environment.json     what it is, where it is on Earth, what it was made from
+    ATTRIBUTION.txt      the notices its sources require
+    Content/EnvGen/      the level and everything it references
+    Plugins/EnvGen/      the runtime plugin the level's actors come from
+    build.json           the plan the level was built from
+    receipt.json         what the level build checked
+```
+
+To use one in a project, copy `Content/EnvGen` into the project's `Content` and `Plugins/EnvGen` into its `Plugins`,
+and open the map named in `environment.json`.
 
 ## Site files are private
 
 A site file holds a real boundary and its coordinates. Keep site files, build outputs and logs that
-contain them out of this repository; they belong in a private one. The example and the tests use
-arbitrary coordinates.
+contain them out of this repository. The example and the tests use arbitrary coordinates.
 
 ## Pipeline (Python)
 
 ```sh
-uv run --locked --extra test pytest
-uv run --locked envgen build site.json --out build/ --cache cache/
-uv run --locked envgen roads site.json --out roads.json --osm osm.json   # OSM roads as a streetscape inventory
+uv run --extra test pytest
+uv run envgen build site.json --out build/ --cache cache/
+uv run envgen roads site.json --out roads.json --osm osm.json   # OSM roads as a streetscape inventory
 ```
 
 | Stage         | Reads                                           | Writes                                                                                                  |
