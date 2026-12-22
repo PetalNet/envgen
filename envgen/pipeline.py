@@ -7,6 +7,7 @@ that is run again only repeats what changed.
     resolve   find every source for the point and write site.json
     data      acquire, analyse and plan: build.json and its rasters
     level     the Unreal editor builds the level from build.json
+    capture   screenshots of the level from the standard views, and a contact sheet
     package   copy the level and its manifest into the library
 """
 
@@ -23,7 +24,7 @@ from pathlib import Path
 from . import resolve as resolving
 from .site import SiteError
 
-STAGES = ("resolve", "data", "level", "package")
+STAGES = ("resolve", "data", "level", "capture", "package")
 UNREAL = Path(__file__).resolve().parent.parent / "unreal"
 # Content the level build writes; this is the whole environment as the engine sees it.
 LEVEL_CONTENT = "Content/EnvGen"
@@ -178,6 +179,16 @@ def run(
     if until == "level":
         return job.state
 
+    # capture
+    captures = job.work / "captures"
+    if not job.done("capture", {"level": level_key}):
+        started = time.time()
+        say(f"[capture] photographing the level into {captures}")
+        capture(job, manifest, engine_root, captures)
+        job.finish("capture", {"level": level_key}, started, frames=len(list(captures.glob("*.png"))))
+    if until == "capture":
+        return job.state
+
     # package
     package_key = {"level": level_key}
     target = job.library / name
@@ -190,6 +201,31 @@ def run(
         job.finish("package", package_key, started, path=str(target))
     say(f"done: {target}")
     return job.state
+
+
+def capture(job: Run, manifest: dict, engine_root: Path, target: Path, timeout_s: int = 3600) -> None:
+    """Open the built map in the editor and take the planned screenshots, then lay them out on one sheet."""
+    from . import views
+
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    plan = views.write_plan(manifest, job.build_json.parent, job.work / "capture-plan.json")
+    editor = engine_root / "Engine/Binaries/Win64/UnrealEditor.exe"
+    command = [str(editor), str(job.host / "EnvGenHost.uproject"), "/Game/EnvGen/Maps/Site",
+               f"-ExecutePythonScript={UNREAL / 'capture.py'}", "-RenderOffscreen", "-unattended", "-nosplash", "-nop4",
+               "-nosound", "-AutoDeclinePackageRecovery", "-ForceRes", "-ResX=1920", "-ResY=1080",
+               f"-abslog={job.work / 'capture.log'}"]
+    environment = os.environ | {"ENVGEN_CAPTURE_PLAN": str(plan), "ENVGEN_CAPTURE_OUT": str(target)}
+    try:
+        subprocess.run(command, env=environment, timeout=timeout_s, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise PipelineError(f"the capture did not finish within {timeout_s} s; see {job.work / 'capture.log'}") from error
+    if (target / "error.txt").is_file():
+        raise PipelineError(f"the capture failed:\n{(target / 'error.txt').read_text()}")
+    if not (target / "complete.json").is_file():
+        raise PipelineError(f"the editor closed before the capture finished; see {job.work / 'capture.log'}")
+    views.contact_sheet(target, target / "sheet.jpg")
 
 
 def _digest(path: Path) -> str:

@@ -52,7 +52,7 @@ def test_a_point_outside_the_country_is_refused_before_anything_is_fetched(tmp_p
 
 
 def test_buildings_keep_their_tagged_heights_and_what_they_are(tmp_path):
-    def server(url, data=None, timeout=None):
+    def server(url, data=None, timeout=None, attempts=1):
         ring = [{"lon": -98.0, "lat": 39.0}, {"lon": -98.0, "lat": 39.001}, {"lon": -97.999, "lat": 39.001}, {"lon": -98.0, "lat": 39.0}]
         return json.dumps({"elements": [
             {"id": 1, "geometry": ring, "tags": {"building": "school", "height": "9.5 m", "amenity": "school"}},

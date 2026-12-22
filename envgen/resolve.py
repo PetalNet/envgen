@@ -47,10 +47,21 @@ class ResolveError(RuntimeError):
     """The point cannot be turned into a site: it is outside coverage, or a required source is missing."""
 
 
-def _get(url: str, *, data: bytes | None = None, timeout: float = 120) -> bytes:
-    request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+def _get(url: str, *, data: bytes | None = None, timeout: float = 120, attempts: int = 5) -> bytes:
+    """Fetch, asking again with a growing wait when a public service times out or refuses under load."""
+    import time
+
+    for attempt in range(attempts):
+        request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except OSError as error:
+            # A refusal the request itself caused is the same next time.
+            if attempt == attempts - 1 or getattr(error, "code", 500) in (400, 401, 403, 404):
+                raise
+            time.sleep(5 * 2**attempt)
+    raise AssertionError("unreachable")
 
 
 def utm_crs(lat: float, lon: float) -> str:
@@ -153,7 +164,7 @@ def overpass(query: str, get=_get, attempts: int = 3) -> dict:
     for attempt in range(attempts):
         for server in OVERPASS:
             try:
-                return json.loads(get(server, data=urllib.parse.urlencode({"data": query}).encode(), timeout=240))
+                return json.loads(get(server, data=urllib.parse.urlencode({"data": query}).encode(), timeout=240, attempts=1))
             except (OSError, ValueError) as error:
                 failure = error
         time.sleep(10 * (attempt + 1))

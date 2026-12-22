@@ -1,0 +1,131 @@
+"""Where to look at a built environment from: the same kinds of view for every map.
+
+An environment has to hold up from far above, in low flight, at eye level and close to the ground. The plan puts
+cameras at each of those levels, at places chosen from what the build found (trees, buildings, open ground), so
+two builds of one place are compared view for view and a new place gets the same scrutiny without hand-set poses.
+
+Positions are metres east and north of the tile centre and metres above the ground under the camera. A heading is
+degrees clockwise from grid north; a pitch is degrees above the horizon.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+LEVELS = ("high", "low", "eye", "close")
+EYE_M = 1.7
+CLOSE_M = 0.35
+
+
+def _view(name: str, level: str, east: float, north: float, agl: float, heading: float, pitch: float, fov: float = 75) -> dict:
+    return {"name": name, "level": level, "east_m": round(east, 2), "north_m": round(north, 2), "agl_m": agl,
+            "heading_deg": round(heading % 360, 1), "pitch_deg": pitch, "fov_deg": fov}
+
+
+def _looking_at(name: str, level: str, target: tuple[float, float], distance: float, bearing: float, agl: float, pitch: float) -> dict:
+    """Stand `distance` from the target on the given bearing from it, and face it."""
+    east = target[0] + distance * math.sin(math.radians(bearing))
+    north = target[1] + distance * math.cos(math.radians(bearing))
+    return _view(name, level, east, north, agl, bearing + 180, pitch)
+
+
+def _spread(points: np.ndarray, count: int, rng: np.random.Generator) -> np.ndarray:
+    """A few points far from each other: the first at random, each next the one furthest from those chosen."""
+    if len(points) <= count:
+        return points
+    chosen = [int(rng.integers(len(points)))]
+    distance = np.linalg.norm(points - points[chosen[0]], axis=1)
+    while len(chosen) < count:
+        chosen.append(int(distance.argmax()))
+        distance = np.minimum(distance, np.linalg.norm(points - points[chosen[-1]], axis=1))
+    return points[chosen]
+
+
+def plan(manifest: dict, build: Path) -> list[dict]:
+    side = manifest["tile"]["size_m"]
+    half = side / 2
+    reach = half - 30
+    rng = np.random.default_rng(manifest.get("seed") or 0)
+    views = [_view("high-overview", "high", 0, 0, side * 0.75, 0, -89.9, 70)]
+    for index, bearing in enumerate((45, 135, 225, 315)):
+        views.append(_looking_at(f"high-oblique-{index + 1}", "high", (0, 0), half * 0.9, bearing, 140, -24))
+    for index, bearing in enumerate((0, 90, 180, 270)):
+        east, north = half * 0.45 * math.sin(math.radians(bearing)), half * 0.45 * math.cos(math.radians(bearing))
+        views.append(_view(f"low-flight-{index + 1}", "low", east, north, 22, bearing + 100, -12))
+
+    trees = np.empty((0, 4))
+    if manifest.get("trees", {}).get("file") and (build / manifest["trees"]["file"]).is_file():
+        table = json.loads((build / manifest["trees"]["file"]).read_text())
+        rows = [(row[0], row[1], row[2], row[3]) for row in table["trees"] if abs(row[0]) < reach and abs(row[1]) < reach]
+        trees = np.array(rows, dtype=float).reshape(-1, 4)
+    tall = trees[trees[:, 2] > 8] if len(trees) else trees
+    for index, tree in enumerate(_spread(tall, 3, rng)):
+        # From the south, with the sun behind the camera for most of the day.
+        views.append(_looking_at(f"eye-trees-{index + 1}", "eye", (tree[0], tree[1]), max(14.0, tree[2] * 1.4), 180, EYE_M, 8))
+    for index, tree in enumerate(_spread(tall, 2, np.random.default_rng(1 + int(rng.integers(1 << 30))))):
+        views.append(_looking_at(f"close-trunk-{index + 1}", "close", (tree[0], tree[1]), 3.0, 200, 1.2, 10))
+
+    buildings = manifest.get("buildings", {}).get("file")
+    if buildings and (build / buildings).is_file():
+        records = json.loads((build / buildings).read_text())
+        records = records.get("buildings", records) if isinstance(records, dict) else records
+        centres = np.array([(record["centre_m"][0], record["centre_m"][1], record.get("height_m") or 6)
+                            for record in records if "centre_m" in record
+                            and abs(record["centre_m"][0]) < reach and abs(record["centre_m"][1]) < reach], dtype=float).reshape(-1, 3)
+        for index, building in enumerate(_spread(centres, 3, rng)):
+            views.append(_looking_at(f"eye-building-{index + 1}", "eye", (building[0], building[1]), 28 + building[2], 160, EYE_M, 6))
+
+    # Open ground: places with no tree within 15 m, found on a coarse grid.
+    grid = np.array([(east, north) for east in np.arange(-reach, reach, 40.0) for north in np.arange(-reach, reach, 40.0)])
+    if len(trees):
+        from scipy.spatial import cKDTree
+
+        distance, _ = cKDTree(trees[:, :2]).query(grid)
+        grid = grid[distance > 15]
+    for index, spot in enumerate(_spread(grid, 3, rng)):
+        views.append(_view(f"eye-open-{index + 1}", "eye", spot[0], spot[1], EYE_M, 20 + 120 * index, -2))
+        views.append(_view(f"close-ground-{index + 1}", "close", spot[0], spot[1], CLOSE_M, 20 + 120 * index, -18))
+    return views
+
+
+def write_plan(manifest: dict, build: Path, target: Path) -> Path:
+    geo = manifest["georeference"]
+    target.write_text(json.dumps({
+        "grid_yaw_deg": geo.get("true_north_from_grid_north_deg", 0.0),
+        "resolution": [1920, 1080],
+        "views": plan(manifest, build),
+    }, indent="\t") + "\n")
+    return target
+
+
+def contact_sheet(frames: Path, target: Path, columns: int = 4, width: int = 640) -> Path:
+    """Every frame on one image, grouped by viewing level and labelled, for a quick look at a whole build."""
+    from PIL import Image, ImageDraw
+
+    order = {level: index for index, level in enumerate(LEVELS)}
+    named = []
+    for record in sorted(frames.glob("*.json")):
+        if record.name == "complete.json" or not record.with_suffix(".png").is_file():
+            continue
+        view = json.loads(record.read_text())
+        named.append((order.get(view.get("level"), 9), view["name"], record.with_suffix(".png")))
+    named.sort()
+    if not named:
+        raise FileNotFoundError(f"no frames in {frames}")
+    height = width * 9 // 16
+    rows = math.ceil(len(named) / columns)
+    sheet = Image.new("RGB", (columns * width, rows * height), "black")
+    draw = ImageDraw.Draw(sheet)
+    for index, (_, name, path) in enumerate(named):
+        with Image.open(path) as frame:
+            tile = frame.convert("RGB").resize((width, height), Image.LANCZOS)
+        left, top = index % columns * width, index // columns * height
+        sheet.paste(tile, (left, top))
+        draw.rectangle((left, top, left + 8 + 7 * len(name), top + 16), fill="black")
+        draw.text((left + 4, top + 2), name, fill="white")
+    sheet.save(target, quality=88)
+    return target

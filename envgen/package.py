@@ -5,6 +5,7 @@
         ATTRIBUTION.txt      the notices its sources require, ready to show beside the map
         Content/EnvGen/      the level and everything it references, as Unreal content
         Plugins/EnvGen/      the runtime plugin the level's actors come from
+        previews/            screenshots from the standard views, and sheet.jpg with all of them
         build.json           the plan the level was built from
         receipt.json         what the level build checked
 
@@ -73,6 +74,9 @@ def write_package(job, target: Path, manifest: dict, engine_root: Path) -> Path:
     shutil.copytree(content, staging / "Content" / "EnvGen")
     shutil.copytree(job.host / "Plugins" / "EnvGen", staging / "Plugins" / "EnvGen",
                     ignore=shutil.ignore_patterns("Binaries", "Intermediate"))
+    captures = job.work / "captures"
+    if captures.is_dir():
+        shutil.copytree(captures, staging / "previews", ignore=shutil.ignore_patterns("*.json"))
     shutil.copy2(job.build_json, staging / "build.json")
     (staging / "receipt.json").write_text(json.dumps(receipt, indent="\t") + "\n")
     (staging / "ATTRIBUTION.txt").write_text(attribution(manifest["sources"]), encoding="utf-8")
