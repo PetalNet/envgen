@@ -315,11 +315,17 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
             kept = LineString(points).simplify(0.1).offset_curve(offset).intersection(inner)
             runs = [kept] if kept.geom_type == "LineString" else [g for g in getattr(kept, "geoms", []) if g.geom_type == "LineString"]
             for index, run in enumerate(runs):
-                if run.length < 2:
+                # Rounded to the millimetre, no two neighbouring points may coincide.
+                line = []
+                for point in run.coords:
+                    point = [round(c, 3) for c in point[:2]]
+                    if not line or math.hypot(point[0] - line[-1][0], point[1] - line[-1][1]) >= 0.05:
+                        line.append(point)
+                if run.length < 2 or len(line) < 2:
                     continue
                 features.append({"id": f"osm-way-{way['id']}-centre-{side}-{index}", "type": "line",
                                  "material": "paint_yellow", "width_m": CENTRE_LINE_M,
-                                 "points": [[round(c, 3) for c in point] for point in run.coords],
+                                 "points": line,
                                  "confidence": INFERRED_CONFIDENCE,
                                  "evidence": f"OpenStreetMap way {way['id']}, highway={tags['highway']}, two-way; "
                                  "a double yellow centre line is inferred for a through road, dimensions are MUTCD priors"})
