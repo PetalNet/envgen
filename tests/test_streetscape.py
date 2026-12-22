@@ -695,7 +695,10 @@ def test_decal_relative_subdirectory_and_symlink_escape(tmp_path):
     path = directory / "inventory.json"
     path.write_text(json.dumps(inventory([feature("decal", image="outside.png", bounds_m=[1, 2, 3, 4])])))
     decal_png(tmp_path / "external.png")
-    (directory / "outside.png").symlink_to(tmp_path / "external.png")
+    try:
+        (directory / "outside.png").symlink_to(tmp_path / "external.png")
+    except OSError:
+        pytest.skip("this account may not create symbolic links")
     with pytest.raises(SiteError, match="measured-1.*inventory directory"):
         build_inventory(path, TILE, tmp_path / "escape-out")
 

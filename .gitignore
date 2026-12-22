@@ -15,3 +15,5 @@ Binaries/
 Intermediate/
 Saved/
 DerivedDataCache/
+.venv/
+*.egg-info/

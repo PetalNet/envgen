@@ -1,0 +1,212 @@
+"""One command from a point on the map to an environment in the library.
+
+The stages run in order and each records what it finished in `state.json`, so a run that stops (a network
+failure, a closed terminal) resumes at the stage it reached. The data stages cache their own work, so a stage
+that is run again only repeats what changed.
+
+    resolve   find every source for the point and write site.json
+    data      acquire, analyse and plan: build.json and its rasters
+    level     the Unreal editor builds the level from build.json
+    package   copy the level and its manifest into the library
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import resolve as resolving
+from .site import SiteError
+
+STAGES = ("resolve", "data", "level", "package")
+UNREAL = Path(__file__).resolve().parent.parent / "unreal"
+# Content the level build writes; this is the whole environment as the engine sees it.
+LEVEL_CONTENT = "Content/EnvGen"
+
+
+class PipelineError(RuntimeError):
+    """A stage failed in a way that running it again unchanged will not fix."""
+
+
+def default_home() -> Path:
+    """Where work and the library live unless told otherwise: outside the repository, so no site data enters it."""
+    return Path(os.environ.get("ENVGEN_HOME") or Path.home() / "envgen")
+
+
+def find_engine(given: str | None) -> Path:
+    """The engine to build with: the one named, the one in ENVGEN_ENGINE, or the newest installed."""
+    if given or os.environ.get("ENVGEN_ENGINE"):
+        root = Path(given or os.environ["ENVGEN_ENGINE"])
+        if not (root / "Engine/Build/Build.version").is_file():
+            raise PipelineError(f"{root} is not an Unreal Engine install")
+        return root
+    installs = sorted(
+        (path for path in Path(os.environ.get("ProgramFiles", "C:/Program Files"), "Epic Games").glob("UE_*")
+         if (path / "Engine/Build/Build.version").is_file()),
+        key=lambda path: [int(part) for part in path.name[3:].split(".") if part.isdigit()],
+    )
+    if not installs:
+        raise PipelineError("no Unreal Engine install found; pass --engine or set ENVGEN_ENGINE")
+    return installs[-1]
+
+
+def _powershell(script: Path, *arguments: str, log: Path) -> None:
+    command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *arguments]
+    with log.open("ab") as output:
+        output.write(f"\n$ {' '.join(command)}\n".encode())
+        output.flush()
+        finished = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT)
+    if finished.returncode:
+        tail = log.read_text(errors="replace").splitlines()[-15:]
+        raise PipelineError(f"{script.name} failed (exit {finished.returncode}); see {log}\n" + "\n".join(tail))
+
+
+class Run:
+    """One environment's work directory and what has been done in it."""
+
+    def __init__(self, name: str, home: Path, library: Path | None, say=print):
+        self.name = name
+        self.work = home / "work" / name
+        self.library = library or home / "library"
+        self.say = say
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.state_path = self.work / "state.json"
+        self.state = json.loads(self.state_path.read_text()) if self.state_path.is_file() else {"done": {}}
+
+    def done(self, stage: str, key) -> bool:
+        return self.state["done"].get(stage, {}).get("key") == key
+
+    def finish(self, stage: str, key, started: float, **facts) -> None:
+        self.state["done"][stage] = {"key": key, "seconds": round(time.time() - started, 1), **facts}
+        # A later stage built on the old result is stale.
+        for later in STAGES[STAGES.index(stage) + 1:]:
+            self.state["done"].pop(later, None)
+        self.state_path.write_text(json.dumps(self.state, indent="\t") + "\n")
+
+    @property
+    def site_json(self) -> Path:
+        return self.work / "site" / "site.json"
+
+    @property
+    def build_json(self) -> Path:
+        return self.work / "build" / "build.json"
+
+    @property
+    def host(self) -> Path:
+        return self.work / "Host"
+
+
+def run(
+    *, name: str, lat: float | None = None, lon: float | None = None, size_m: float = 1008.0,
+    site: Path | None = None, target_date: str, seed: int = 1, layers: frozenset[str] | None = None,
+    home: Path | None = None, library: Path | None = None, engine: str | None = None,
+    until: str = "package", lot_dressing: str = "invented", distributable: bool = False, fresh: bool = False,
+    say=print,
+) -> dict:
+    """Run the stages up to `until` for one environment, and return what is known about it."""
+    if until not in STAGES:
+        raise PipelineError(f"--until must be one of {', '.join(STAGES)}")
+    home = home or default_home()
+    job = Run(name, home, library, say)
+    if fresh:
+        job.state = {"done": {}}
+    cache = home / "cache"
+    layers = layers if layers is not None else frozenset({"buildings", "reflectance"})
+
+    # resolve
+    started = time.time()
+    if site:
+        key = {"site": str(site.resolve()), "mtime": site.stat().st_mtime}
+        if not job.done("resolve", key):
+            job.site_json.parent.mkdir(parents=True, exist_ok=True)
+            # The site's own directory holds the files it names by relative path, so it is used where it is.
+            job.state["site"] = str(site.resolve())
+            job.finish("resolve", key, started)
+    else:
+        if lat is None or lon is None:
+            raise PipelineError("give --lat and --lon, or a site.json")
+        key = {"lat": lat, "lon": lon, "size_m": size_m, "target_date": target_date, "seed": seed, "layers": sorted(layers)}
+        if not job.done("resolve", key):
+            say(f"[resolve] finding sources for {name}")
+            resolving.resolve(lat, lon, size_m, name, job.site_json.parent, target_date=target_date, seed=seed,
+                              cache=cache, layers=layers, log=lambda line: say(f"  {line}"))
+            job.state["site"] = str(job.site_json)
+            job.finish("resolve", key, started)
+    site_path = Path(job.state["site"])
+    if until == "resolve":
+        return job.state
+
+    # data
+    from .build import build as build_data
+
+    started = time.time()
+    say(f"[data] building rasters and the plan for {name}")
+    manifest = build_data(site_path, job.build_json.parent, cache, internal_build=not distributable, lot_dressing=lot_dressing)
+    restricted = bool(manifest.get("internal_only"))
+    data_key = {"manifest": _digest(job.build_json)}
+    if not job.done("data", data_key):
+        job.finish("data", data_key, started, internal_only=restricted)
+    if until == "data":
+        return job.state
+
+    # level
+    if sys.platform != "win32":
+        raise PipelineError("the level stage runs the Unreal editor and needs Windows")
+    engine_root = find_engine(engine)
+    materials = home / "materials"
+    log = job.work / "level.log"
+    level_key = {"data": data_key, "engine": engine_root.name, "plugin": _tree_digest(UNREAL / "Plugins")}
+    if not job.done("level", level_key):
+        started = time.time()
+        say(f"[level] building the level with {engine_root.name} (log: {log})")
+        _powershell(UNREAL / "fetch-materials.ps1", "-Directory", str(materials), log=log)
+        arguments = ["-EngineRoot", str(engine_root), "-WorkDir", str(job.host), "-Manifest", str(job.build_json),
+                     "-Materials", str(materials), "-TimeoutSeconds", "14400"]
+        if restricted or not distributable:
+            arguments.append("-InternalBuild")
+        elif job.host.exists():
+            # A distributable level needs a work directory with no earlier files in it.
+            shutil.rmtree(job.host)
+        _powershell(UNREAL / "build-level.ps1", *arguments, log=log)
+        receipt = json.loads((job.host / "Saved/EnvGen/build_receipt.json").read_text(encoding="utf-8-sig"))
+        job.finish("level", level_key, started, receipt={k: receipt.get(k) for k in ("succeeded", "internal_only")})
+    if until == "level":
+        return job.state
+
+    # package
+    package_key = {"level": level_key}
+    target = job.library / name
+    if not job.done("package", package_key) or not (target / "environment.json").is_file():
+        started = time.time()
+        say(f"[package] writing {target}")
+        from .package import write_package
+
+        write_package(job, target, manifest, engine_root)
+        job.finish("package", package_key, started, path=str(target))
+    say(f"done: {target}")
+    return job.state
+
+
+def _digest(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _tree_digest(root: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            digest.update(str(path.relative_to(root)).encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+__all__ = ["PipelineError", "Run", "SiteError", "STAGES", "default_home", "find_engine", "run"]

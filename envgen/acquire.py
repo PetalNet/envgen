@@ -56,13 +56,34 @@ def _export_url(
     return f"{endpoint}/exportImage?{urllib.parse.urlencode(query)}"
 
 
-def _fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        body = response.read()
-    if not body.startswith((b"II*\x00", b"MM\x00*")):
-        raise RuntimeError(f"the image service did not return a TIFF: {body[:200]!r}")
-    return body
+# A public image service times out or refuses under load; one export is asked for this many times, waiting longer
+# each time, before the build gives up. Hand-set.
+FETCH_ATTEMPTS = 6
+FETCH_WAIT_S = 5.0
+
+
+def _fetch(url: str, *, attempts: int = FETCH_ATTEMPTS, wait_s: float = FETCH_WAIT_S, sleep=None) -> bytes:
+    import time
+
+    sleep = sleep or time.sleep
+    failure = None
+    for attempt in range(attempts):
+        if attempt:
+            sleep(wait_s * 2 ** (attempt - 1))
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                body = response.read()
+        except OSError as error:
+            failure = f"{type(error).__name__}: {error}"
+            continue
+        if body.startswith((b"II*\x00", b"MM\x00*")):
+            return body
+        failure = f"the image service did not return a TIFF: {body[:200]!r}"
+        # A service that answers with its own error page for a bad request says the same thing every time.
+        if b'"code": 4' in body[:200] or b'"code":4' in body[:200]:
+            raise RuntimeError(failure)
+    raise RuntimeError(f"the image service failed {attempts} times; last: {failure}")
 
 
 def fetch_imageserver(
