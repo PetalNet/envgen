@@ -85,6 +85,17 @@ def quadkey(lat: float, lon: float, zoom: int = 9) -> str:
     return "".join(str(((x >> bit) & 1) + 2 * ((y >> bit) & 1)) for bit in range(zoom - 1, -1, -1))
 
 
+def season_date(lat: float, lon: float, today: date | None = None, get=_get) -> str:
+    """The most recent month, YYYY-MM, that matches the season the aerial photo over the point was flown in.
+
+    The default look of a map: the ground, the trees and the light all belong to the photo's season, whatever the
+    month the build happens to run in. Seasons and weather stay the user's to change in the built map.
+    """
+    today = today or date.today()
+    month = int(find_imagery(lat, lon, get)["date"][5:7])
+    return f"{today.year if month <= today.month else today.year - 1}-{month:02d}"
+
+
 def find_imagery(lat: float, lon: float, get=_get) -> dict:
     """The newest NAIP frame over the point, from the national service's catalogue, with the day it was flown."""
     query = urllib.parse.urlencode({
