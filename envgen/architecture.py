@@ -27,6 +27,7 @@ MAX_ROOF_RISE_M = 2.4
 GRANDSTAND_CLAIM_SHARE = 0.25
 PRIORS = [
     "prior: facade materials, window bays, entrances, trim and rooftop equipment are modular building-type approximations",
+    "prior: shops, offices and institutions take one of a few finishes (brick, block or render, metal panel) by a draw on the building's id; hues are illustrative, not observed",
     "prior: residential finish families sample the renderable subset of NREL/DOE ResStock US exterior finishes; hues are illustrative, not observed",
     "prior: untagged buildings use footprint size and roof reflectance to choose a plausible type and roof shape",
     "prior: rectangular residential roofs have a 0.38 rise/run pitch, capped at 2.4 m rise; lidar median remains the roof's mid-height",
@@ -161,6 +162,26 @@ def claim_bleachers(features: list[dict], buildings: Sequence[dict]) -> tuple[li
     return retained, claimed
 
 
+# Finish families for buildings that are not homes: (share of 256, facade kit, linear albedos). Hand-set priors.
+COMMERCIAL_FINISHES = (
+    (80, "brick", ([0.27, 0.115, 0.065], [0.20, 0.105, 0.08], [0.42, 0.32, 0.20], [0.16, 0.12, 0.10])),
+    (90, "concrete", ([0.50, 0.45, 0.36], [0.48, 0.48, 0.46], [0.62, 0.60, 0.55], [0.36, 0.35, 0.33])),
+    (86, "siding", ([0.55, 0.56, 0.56], [0.45, 0.40, 0.32], [0.28, 0.33, 0.38], [0.40, 0.42, 0.40])),
+)
+INSTITUTION_FINISHES = (
+    (170, "brick", ([0.27, 0.115, 0.065], [0.20, 0.105, 0.08], [0.42, 0.32, 0.20])),
+    (86, "concrete", ([0.50, 0.47, 0.40], [0.44, 0.43, 0.40])),
+)
+
+
+def _pick(finishes: tuple, byte: int) -> tuple[str, tuple]:
+    for share, facade, colours in finishes:
+        if byte < share:
+            return facade, colours
+        byte -= share
+    return finishes[-1][1], finishes[-1][2]
+
+
 def describe(record: dict, tags: dict, opposite_stand: tuple[float, float] | None = None) -> dict:
     """A serializable style and optional ridged roof mesh in metres east/north, Z relative to the measured roof."""
     polygon = Polygon(record["rings"][0], record["rings"][1:])
@@ -205,6 +226,11 @@ def describe(record: dict, tags: dict, opposite_stand: tuple[float, float] | Non
         else:
             facade = "brick"
             colour = [[0.27, 0.115, 0.065], [0.20, 0.105, 0.08], [0.29, 0.17, 0.10]][seed[1] % 3]
+    elif role in {"commercial", "institution"} and record.get("id") is not None:
+        # A street of shops and offices is not one brick: block and render, metal panel, and brick in several clays.
+        seed = hashlib.sha256(str(record["id"]).encode()).digest()
+        facade, colours = _pick(COMMERCIAL_FINISHES if role == "commercial" else INSTITUTION_FINISHES, seed[0])
+        colour = colours[seed[1] % len(colours)]
     rectangular = not polygon.interiors and polygon.area / rectangle.area >= RECTANGULAR_SHARE
     tagged_shape = str(tags.get("roof:shape") or "")
     pitched = (

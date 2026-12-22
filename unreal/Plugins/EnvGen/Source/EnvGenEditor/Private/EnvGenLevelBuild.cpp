@@ -1,5 +1,6 @@
 #include "EnvGenLevelBuild.h"
 #include "EnvGenPaths.h"
+#include "EnvGenWeather.h"
 #include "EnvGenAtmosphere.h"
 #include "EnvGenContext.h"
 #include "EnvGenStreetscape.h"
@@ -3463,6 +3464,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 		Environment->TrueNorthFromGridNorthDeg = Site->TrueNorthFromGridNorthDeg;
 		Environment->Conditions.DayOfYear = Manifest.Lighting.DayOfYear;
 		Environment->Conditions.SolarTimeHours = float(Manifest.Lighting.SolarTimeHours);
+		Environment->Parameters = EnvGenConditionsCollection();
 	}
 
 	/**
@@ -4041,6 +4043,7 @@ bool FEnvGenLevelBuild::Finish(float DeltaSeconds, bool& bSucceeded)
 	const bool bContextOk = FinishEnvGenContext(State->Surround, State->ContextGeometry, Receipt, ContextError);
 	Receipt->SetBoolField(TEXT("context_geometry_ok"), bContextOk);
 	Receipt->SetStringField(TEXT("context_geometry_error"), ContextError);
+	EnvGenApplyWeather(State->Packages);
 	const bool bSaved = bContextOk && UEditorLoadingAndSavingUtils::SavePackages(State->Packages, false) && UEditorLoadingAndSavingUtils::SaveMap(State->World, State->MapPath);
 	const bool bMaterialsOk = State->MaterialErrors == 0;
 	bSucceeded = bMerged && bSurfaceOk && bWeightsOk && bMaterialsOk && bTreesOk && bBuildingsOk && bSaved;

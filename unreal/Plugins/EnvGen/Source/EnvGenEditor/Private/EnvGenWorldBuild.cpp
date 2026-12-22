@@ -11,6 +11,7 @@
 #include "EnvGenEnvironment.h"
 #include "EnvGenGameMode.h"
 #include "EnvGenPaths.h"
+#include "EnvGenWeather.h"
 #include "EnvGenSiteInfo.h"
 #include "EnvGenTiles.h"
 #include "FileHelpers.h"
@@ -281,6 +282,7 @@ bool BuildEnvGenWorld(const FString& WorldManifestPath, FString& Error)
 	Environment->TrueNorthFromGridNorthDeg = Site->TrueNorthFromGridNorthDeg;
 	Environment->Conditions.DayOfYear = Lighting.DayOfYear;
 	Environment->Conditions.SolarTimeHours = float(Lighting.SolarTimeHours);
+	Environment->Parameters = EnvGenConditionsCollection();
 
 	UMaterial* FarMaterial = MakeFarMaterial(Packages);
 	AEnvGenTiles* Loader = World->SpawnActor<AEnvGenTiles>();
@@ -391,6 +393,7 @@ bool BuildEnvGenWorld(const FString& WorldManifestPath, FString& Error)
 	PlayerStart->SetActorLabel(TEXT("EnvGenPlayerStart"));
 	World->GetWorldSettings()->DefaultGameMode = AEnvGenGameMode::StaticClass();
 
+	EnvGenApplyWeather(Packages);
 	const bool bSaved = UEditorLoadingAndSavingUtils::SavePackages(Packages, false) && UEditorLoadingAndSavingUtils::SaveMap(World, WorldMapPath);
 	TSharedRef<FJsonObject> Receipt = MakeShared<FJsonObject>();
 	Receipt->SetBoolField(TEXT("succeeded"), bSaved);
