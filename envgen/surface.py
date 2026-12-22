@@ -48,6 +48,10 @@ MAJORITY_CELLS = 3
 
 # What is assumed where the data cannot say, listed in the manifest as priors.
 PRIOR_SINGLE_CLASS = GRASS
+# A tile of one class whose median vegetation index is below this is bare ground. Hand-set: sparse desert scrub
+# reads about 0.05 to 0.15 in (NIR - R) / (NIR + R), and a green sward 0.3 and up.
+BARE_NIR_INDEX = 0.2
+BARE_GREEN_INDEX = 0.0
 
 
 def indices(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -196,7 +200,13 @@ def classify(
     names = [PRIOR_SINGLE_CLASS]
     priors = []
     if greener is None:
-        priors.append(f"prior: one class, {PRIOR_SINGLE_CLASS}; {record['reason']}")
+        # One kind of ground. Which kind is read from how much vegetation the whole tile shows: desert and bare
+        # field are soil, not a lawn.
+        level = float(np.median(vegetation[shown]))
+        bare = level < (BARE_NIR_INDEX if nir is not None else BARE_GREEN_INDEX)
+        names = [SOIL if bare else PRIOR_SINGLE_CLASS]
+        priors.append(f"prior: one class, {names[0]}; {record['reason']}; the tile's median {vegetation_index} "
+                      f"is {level:.3f}, {'below' if bare else 'at or above'} the level of bare ground")
     else:
         names = [GRASS, PAVED]
         labels[:] = np.where(vegetation >= greener, 0, 1)
@@ -339,6 +349,8 @@ REFLECTANCE_MAX = 1.5
 SETTINGS = {
     "kind": "prior",
     "separation_min": SEPARATION_MIN,
+    "bare_nir_index": BARE_NIR_INDEX,
+    "bare_green_index": BARE_GREEN_INDEX,
     "coherence_min": COHERENCE_MIN,
     "group_min_m2": GROUP_MIN_M2,
     "edge_m": EDGE_M,
