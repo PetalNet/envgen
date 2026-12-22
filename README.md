@@ -255,6 +255,8 @@ Limits:
 - With near-infrared, synthetic turf is `paved`, and ground under a street tree is `grass`.
 - A class is named by its colour: the greener side is called grass. A tile of bare ground and pavement with
   no vegetation would call its greener part grass.
+- A tile that stays one class is `grass`, unless its median vegetation index is below that of bare ground
+  (0.2 with near-infrared), when it is `soil`: desert and bare field get earth and no sward.
 - Soil is whatever unvegetated bright ground is redder than the rest, which may be clay, a track or red roofing.
 - The criteria in the third bullet (group size, separation, coherence) and the 1 m edge and 3 cell majority are set by hand, and listed as priors in the manifest.
 - A bare-soil class needs soil that sets itself apart from the other ground by this test. Where it is a small share of unvegetated ground spread through the colours of paving, it is not found and stays paved.
