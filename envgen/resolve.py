@@ -297,8 +297,13 @@ def fetch_roads(crs: str, west: float, south: float, side: float, target: Path, 
 def resolve(
     lat: float, lon: float, size_m: float, name: str, out: Path, *, target_date: str, seed: int = 1,
     cache: Path | None = None, layers: frozenset[str] = frozenset({"buildings", "reflectance", "roads"}), log=print,
+    frame: tuple[str, float, float] | None = None, surround: bool = True,
 ) -> Path:
-    """Write `out/site.json` for a square of `size_m` centred on the point, and return its path."""
+    """Write `out/site.json` for a square of `size_m` centred on the point, and return its path.
+
+    `frame` is (crs, easting, northing) for a tile of a larger map: every tile of one map shares one projection
+    and one grid, so their edges meet. Such a tile has no `surround`; the map it belongs to supplies the distance.
+    """
     if not (24.0 <= lat <= 50.0 and -125.5 <= lon <= -66.0):
         raise ResolveError(f"{lat}, {lon} is outside the contiguous United States, the area the sources cover")
     side = tile_side(size_m)
@@ -306,9 +311,12 @@ def resolve(
         raise ResolveError(f"a {side:.0f} m map is more than one tile ({MAX_TILE_M:.0f} m); use `envgen build`, which tiles it")
     out.mkdir(parents=True, exist_ok=True)
     cache = cache or out / "cache"
-    crs = utm_crs(lat, lon)
-    east, north = Transformer.from_crs(4326, crs, always_xy=True).transform(lon, lat)
-    east, north = round(east), round(north)
+    if frame:
+        crs, east, north = frame
+    else:
+        crs = utm_crs(lat, lon)
+        east, north = Transformer.from_crs(4326, crs, always_xy=True).transform(lon, lat)
+        east, north = round(east), round(north)
     half = side / 2
     boundary = [[east - half, north - half], [east + half, north - half], [east + half, north + half], [east - half, north + half]]
     sources: dict[str, dict] = {
@@ -340,7 +348,7 @@ def resolve(
 
         optional("reflectance", lambda: fetch_reflectance(crs, (east, north), half, target_date[:7], out / "reflectance.tif"))
     if "buildings" in layers and ("lidar" in sources or "canopy_height" in sources):
-        reach = half * CONTEXT_FACTOR
+        reach = half * (CONTEXT_FACTOR if surround else 1.0) + (0.0 if surround else 30.0)
         to_ll = Transformer.from_crs(crs, 4326, always_xy=True)
         west, south = to_ll.transform(east - reach, north - reach)
         east_ll, north_ll = to_ll.transform(east + reach, north + reach)
@@ -359,9 +367,10 @@ def resolve(
         "target_date": target_date[:7],
         "seed": seed,
         "vertical_datum": "NAVD88 metres (GEOID18), as served by USGS 3DEP",
-        "context": {"size_m": side * CONTEXT_FACTOR},
         "sources": sources,
     }
+    if surround:
+        site["context"] = {"size_m": side * CONTEXT_FACTOR}
     path = out / "site.json"
     path.write_text(json.dumps(site, indent="\t") + "\n")
     return path

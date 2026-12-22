@@ -16,7 +16,18 @@ from pathlib import Path
 
 import numpy as np
 
-LEVELS = ("high", "low", "eye", "close")
+LEVELS = ("high", "low", "eye", "close", "conditions")
+# What the live conditions are checked against: one view through a day, the weather and the year.
+CONDITIONS = (
+    ("dawn", "time=6.2 day=172 cloud=0.2 fog=0.15 rain=0 snow=0"),
+    ("noon-summer", "time=12 day=172 cloud=0.25 fog=0 rain=0 snow=0"),
+    ("dusk", "time=19.4 day=172 cloud=0.4 fog=0 rain=0 snow=0"),
+    ("night", "time=23 day=172 cloud=0.1 fog=0 rain=0 snow=0"),
+    ("overcast", "time=13 day=172 cloud=1 fog=0.1 rain=0 snow=0"),
+    ("rain", "time=14 day=120 cloud=1 fog=0.2 rain=0.8 snow=0"),
+    ("fog", "time=9 day=290 cloud=0.6 fog=0.8 rain=0 snow=0"),
+    ("noon-winter", "time=12 day=15 cloud=0.3 fog=0 rain=0 snow=0.6"),
+)
 EYE_M = 1.7
 CLOSE_M = 0.35
 
@@ -89,6 +100,11 @@ def plan(manifest: dict, build: Path) -> list[dict]:
     for index, spot in enumerate(_spread(grid, 3, rng)):
         views.append(_view(f"eye-open-{index + 1}", "eye", spot[0], spot[1], EYE_M, 20 + 120 * index, -2))
         views.append(_view(f"close-ground-{index + 1}", "close", spot[0], spot[1], CLOSE_M, 20 + 120 * index, -18))
+    # The same eye-level view under other conditions, last, so the views above keep the light the build fitted.
+    subject = next((view for view in views if view["name"].startswith("eye-trees")), None) or next(
+        view for view in reversed(views) if view["level"] == "eye")
+    for name, conditions in CONDITIONS:
+        views.append(subject | {"name": f"conditions-{name}", "level": "conditions", "conditions": conditions})
     return views
 
 

@@ -72,6 +72,14 @@ def tick(_delta):
             x, y = 100 * view["north_m"], 100 * view["east_m"]
             where = unreal.Vector(x, y, ground_cm(x, y) + 100 * view["agl_m"])
             rotation = unreal.Rotator(roll=0, pitch=view["pitch_deg"], yaw=view["heading_deg"])
+            if view.get("conditions"):
+                environment = next((actor for actor in actors.get_all_level_actors()
+                                    if actor.get_class().get_name() == "EnvGenEnvironment"), None)
+                if environment is None:
+                    raise RuntimeError("the level has no EnvGenEnvironment to set conditions on")
+                unknown = environment.set_from_text(view["conditions"])
+                if unknown:
+                    raise RuntimeError(f"conditions not understood: {unknown}")
             lens.set_editor_property("field_of_view", view.get("fov_deg", 75))
             camera.set_actor_location_and_rotation(where, rotation, False, False)
             unreal.EditorLevelLibrary.set_level_viewport_camera_info(where, rotation)
