@@ -44,7 +44,7 @@ class Osm:
 
 def surfaces(osm, way):
     found, _ = roads.inventory(osm.json(), TILE, CRS)
-    return [f for f in found["features"] if f["id"].startswith(f"osm-way-{way}-")]
+    return [f for f in found["features"] if f["id"].startswith(f"osm-way-{way}-") and f["type"] == "surface"]
 
 
 def area(features):
@@ -139,8 +139,8 @@ def test_output_is_a_valid_tile_clipped_inventory(tmp_path):
     path.write_text(json.dumps(found))
     loaded = load_inventory(path, TILE)
     half = TILE.size_m / 2
-    assert all(abs(c) <= half for f in loaded.features for p in f["ring"] for c in p)
-    assert {f["material"] for f in loaded.features} == {"asphalt", "gravel"}
+    assert all(abs(c) <= half for f in loaded.features for p in f.get("ring") or f["points"] for c in p)
+    assert {f["material"] for f in loaded.features if f["type"] == "surface"} == {"asphalt", "gravel"}
     assert "inferred" in found["source"]["name"]
 
 
@@ -222,3 +222,15 @@ def test_only_crossings_mapped_as_marked_are_painted_across_the_carriageway(tags
         assert {f["width_m"] for f in lines} == {roads.CROSSWALK_LINE_M}
         assert xs == pytest.approx([-3.5, -3.5, 3.5, 3.5], abs=.05)
         assert ys == pytest.approx([8.95, 8.95, 11.05, 11.05], abs=.05)
+
+
+def test_a_two_way_through_road_gets_a_double_yellow_centre_line_and_a_one_way_none():
+    osm = Osm()
+    through = osm.way([(-80, 0), (80, 0)], highway="secondary")
+    one_way = osm.way([(-80, 40), (80, 40)], highway="secondary", oneway="yes")
+    side = osm.way([(-80, -40), (80, -40)], highway="residential")
+    found, _ = roads.inventory(osm.json(), TILE, CRS)
+    lines = [f for f in found["features"] if f["type"] == "line" and f["material"] == "paint_yellow"]
+    assert len(lines) == 2 and all(f["id"].startswith(f"osm-way-{through}-centre-") for f in lines)
+    assert sorted(round(f["points"][0][1], 2) for f in lines) == [-0.15, 0.15]
+    assert not any(str(way) in f["id"] for f in lines for way in (one_way, side))

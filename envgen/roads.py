@@ -30,6 +30,11 @@ from .site import Tile
 OVERPASS = "https://overpass-api.de/api/interpreter"
 LANE_M = 3.5
 # highway class: (width m, finish). Defaults for a two-lane road of each class, not measurements.
+# Two-way roads of these classes get a painted centre line: two lines of this width, this far apart. Priors.
+CENTRE_LINED = {"trunk", "primary", "secondary", "tertiary"}
+CENTRE_LINE_M = 0.1
+CENTRE_LINE_GAP_M = 0.3
+
 CLASSES = {
     "motorway": (11.0, "asphalt"),
     "trunk": (11.0, "asphalt"),
@@ -296,6 +301,29 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
                     "evidence": f"OpenStreetMap way {way['id']} centreline, highway={tags['highway']}; {source}",
                 }
             )
+    # Through roads carry a double yellow centre line; smaller streets are mostly unpainted.
+    centre_lines = 0
+    inner = box(-half + 0.5, -half + 0.5, half - 0.5, half - 0.5)
+    for way in roads:
+        tags = way["tags"]
+        if tags["highway"] not in CENTRE_LINED or tags.get("oneway") in ("yes", "-1", "1") or tags.get("junction"):
+            continue
+        points = local(way)
+        if len(points) < 2:
+            continue
+        for side, offset in enumerate((-CENTRE_LINE_GAP_M / 2, CENTRE_LINE_GAP_M / 2)):
+            kept = LineString(points).simplify(0.1).offset_curve(offset).intersection(inner)
+            runs = [kept] if kept.geom_type == "LineString" else [g for g in getattr(kept, "geoms", []) if g.geom_type == "LineString"]
+            for index, run in enumerate(runs):
+                if run.length < 2:
+                    continue
+                features.append({"id": f"osm-way-{way['id']}-centre-{side}-{index}", "type": "line",
+                                 "material": "paint_yellow", "width_m": CENTRE_LINE_M,
+                                 "points": [[round(c, 3) for c in point] for point in run.coords],
+                                 "confidence": INFERRED_CONFIDENCE,
+                                 "evidence": f"OpenStreetMap way {way['id']}, highway={tags['highway']}, two-way; "
+                                 "a double yellow centre line is inferred for a through road, dimensions are MUTCD priors"})
+                centre_lines += 1
     crosswalks = 0
     node_tags = {e["id"]: e.get("tags", {}) for e in osm["elements"] if e["type"] == "node"}
     for ident, node_tag in node_tags.items():
