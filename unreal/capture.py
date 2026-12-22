@@ -87,7 +87,18 @@ def finish(error=None):
     unreal.SystemLibrary.quit_editor()
 
 
-def tick(_delta):
+def tick(delta):
+    # Loading a tile pumps the editor's own loop, which calls back in here; the frame in progress finishes first.
+    if state.get("busy"):
+        return
+    state["busy"] = True
+    try:
+        step(delta)
+    finally:
+        state["busy"] = False
+
+
+def step(_delta):
     try:
         now = time.monotonic()
         if now < state["ready"]:
