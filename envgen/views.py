@@ -83,14 +83,18 @@ def plan(manifest: dict, build: Path) -> list[dict]:
         views.append(_looking_at(f"close-trunk-{index + 1}", "close", (tree[0], tree[1]), 3.0, 200, 1.2, 10))
 
     buildings = manifest.get("buildings", {}).get("file")
+    footprints = np.empty((0, 4))
     if buildings and (build / buildings).is_file():
         records = json.loads((build / buildings).read_text())
         records = records.get("buildings", records) if isinstance(records, dict) else records
-        centres = np.array([(record["centre_m"][0], record["centre_m"][1], record.get("height_m") or 6)
-                            for record in records if "centre_m" in record
-                            and abs(record["centre_m"][0]) < reach and abs(record["centre_m"][1]) < reach], dtype=float).reshape(-1, 3)
-        for index, building in enumerate(_spread(centres, 3, rng)):
-            views.append(_looking_at(f"eye-building-{index + 1}", "eye", (building[0], building[1]), 28 + building[2], 160, EYE_M, 6))
+        # Centre, height, and the radius of a circle that holds the whole footprint.
+        footprints = np.array([(record["east_m"], record["north_m"], record.get("height_m") or 6,
+                                max(math.hypot(x - record["east_m"], y - record["north_m"]) for x, y in record["rings"][0]))
+                               for record in records if record.get("rings")], dtype=float).reshape(-1, 4)
+        inside = footprints[(np.abs(footprints[:, 0]) < reach) & (np.abs(footprints[:, 1]) < reach)]
+        for index, building in enumerate(_spread(inside, 3, rng)):
+            views.append(_looking_at(f"eye-building-{index + 1}", "eye", (building[0], building[1]),
+                                     18 + building[3] + building[2], 160, EYE_M, 6))
 
     # Open ground: places with no tree within 15 m, found on a coarse grid.
     grid = np.array([(east, north) for east in np.arange(-reach, reach, 40.0) for north in np.arange(-reach, reach, 40.0)])
@@ -99,6 +103,10 @@ def plan(manifest: dict, build: Path) -> list[dict]:
 
         distance, _ = cKDTree(trees[:, :2]).query(grid)
         grid = grid[distance > 15]
+    if len(footprints) and len(grid):
+        # A camera standing in a building photographs nothing: keep clear of every footprint.
+        apart = np.hypot(grid[:, None, 0] - footprints[None, :, 0], grid[:, None, 1] - footprints[None, :, 1])
+        grid = grid[(apart > footprints[None, :, 3] + 3).all(axis=1)]
     for index, spot in enumerate(_spread(grid, 3, rng)):
         views.append(_view(f"eye-open-{index + 1}", "eye", spot[0], spot[1], EYE_M, 20 + 120 * index, -2))
         views.append(_view(f"close-ground-{index + 1}", "close", spot[0], spot[1], CLOSE_M, 20 + 120 * index, -18))

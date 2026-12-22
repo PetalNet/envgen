@@ -83,10 +83,15 @@ def test_sun_strength_and_exposure_fall_together_as_the_sun_sinks():
     )
 
 
-def test_a_target_day_on_which_the_sun_is_down_at_that_time_is_refused_with_a_reason():
+def test_a_target_day_on_which_the_sun_is_down_at_that_time_opens_nearer_noon_and_says_so():
     # 07:00 solar time at 45 N in late December is before sunrise.
-    with pytest.raises(RuntimeError, match="sun is"):
-        light.lighting("2030-12-21", "07:00", 45.0, 15.0, 0.0)
+    lit = light.lighting("2030-12-21", "07:00", 45.0, 15.0, 0.0)
+
+    assert "07:00" < lit["solar_time"] <= "12:00"
+    assert lit["elevation_deg"] >= light.SUN_MOVED_ELEVATION_DEG
+    assert "sun is down at 07:00" in lit["priors"][0]
+    # A time of day with the sun up is kept as asked.
+    assert light.lighting("2030-06-21", "07:00", 45.0, 15.0, 0.0)["solar_time"] == "07:00"
 
 
 def test_the_build_lights_the_site_at_the_time_of_day_the_imagery_was_fitted_to(tmp_path):

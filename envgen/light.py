@@ -26,6 +26,8 @@ LENS_ATTENUATION = 1.2
 ENGINE_EXPOSURE_OFFSET_EV = 0.95
 # Below this the sun is too low for the clear-sky model, and for the shadows the imagery shows.
 SUN_MIN_ELEVATION_DEG = 5.0
+# Where the asked time of day is after dark on the target day, the map opens with the sun at least this high.
+SUN_MOVED_ELEVATION_DEG = 15.0
 
 
 def target_day(target_date: str) -> tuple[date, bool]:
@@ -73,16 +75,28 @@ def lighting(
     time_assumed = solar_time is None
     hours, minutes = (int(part) for part in (solar_time or SOLAR_TIME_PRIOR).split(":"))
     # Mean solar midnight falls at -4 minutes per degree of longitude, in UTC.
-    when = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(
-        minutes=round(-longitude_deg * 4) + hours * 60 + minutes
-    )
-    azimuth, elevation = sun_position(latitude_deg, longitude_deg, when)
+    def sun_at(minute_of_day: int) -> tuple[float, float]:
+        return sun_position(latitude_deg, longitude_deg, datetime(day.year, day.month, day.day, tzinfo=UTC)
+                            + timedelta(minutes=round(-longitude_deg * 4) + minute_of_day))
+
+    minute = hours * 60 + minutes
+    azimuth, elevation = sun_at(minute)
+    moved = None
     if elevation < SUN_MIN_ELEVATION_DEG:
-        raise RuntimeError(
-            f"the sun is {elevation:.1f} degrees up at {hours:02d}:{minutes:02d} solar time on {day}; "
-            "choose a target date nearer the imagery's season"
-        )
-    priors = []
+        # A summer photo's afternoon is after dark in winter. The map still has to open in daylight, and the time of
+        # day is the user's to change afterwards: step toward noon until the sun is comfortably up.
+        asked = f"{hours:02d}:{minutes:02d}"
+        while elevation < SUN_MOVED_ELEVATION_DEG and minute != 12 * 60:
+            minute += 15 if minute < 12 * 60 else -15
+            if abs(minute - 12 * 60) < 15:
+                minute = 12 * 60
+            azimuth, elevation = sun_at(minute)
+        if elevation < SUN_MIN_ELEVATION_DEG:
+            raise RuntimeError(f"the sun is {elevation:.1f} degrees up at noon on {day}; choose another target date")
+        hours, minutes = divmod(minute, 60)
+        moved = f"prior: the sun is down at {asked} solar time on {day}; the map opens at {hours:02d}:{minutes:02d} instead"
+    when = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(minutes=round(-longitude_deg * 4) + minute)
+    priors = [moved] if moved else []
     if day_assumed:
         priors.append(f"prior: the {DAY_OF_MONTH_PRIOR}th of the target month")
     if time_assumed:
