@@ -90,7 +90,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Exposure")
 	bool bExposureFollowsLight = true;
 
-	/** Scalars written for materials: Season, Wetness, Snow, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
+	/** Scalars written for materials: Season, Leaf, Autumn, Wetness, Snow, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
 	UPROPERTY(EditAnywhere, Category = "Materials")
 	TObjectPtr<UMaterialParameterCollection> Parameters;
 
