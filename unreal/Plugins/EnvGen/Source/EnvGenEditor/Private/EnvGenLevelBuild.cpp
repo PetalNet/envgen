@@ -1,4 +1,5 @@
 #include "EnvGenLevelBuild.h"
+#include "EnvGenPaths.h"
 #include "EnvGenAtmosphere.h"
 #include "EnvGenContext.h"
 #include "EnvGenStreetscape.h"
@@ -89,10 +90,21 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogEnvGen, Log, All);
 
+FString& EnvGenGeneratedPath()
+{
+	static FString Path = TEXT("/Game/EnvGen/Generated");
+	return Path;
+}
+
+bool& EnvGenTileOnly()
+{
+	static bool bTileOnly = false;
+	return bTileOnly;
+}
+
 namespace
 {
 	const TCHAR* OwnedPath = TEXT("/Game/EnvGen/");
-	const TCHAR* GeneratedPath = TEXT("/Game/EnvGen/Generated");
 	const TCHAR* DefaultMapPath = TEXT("/Game/EnvGen/Maps/Site");
 	const FName GrassLayer(TEXT("grass"));
 	const FName PavedLayer(TEXT("paved"));
@@ -864,7 +876,7 @@ namespace
 	template <typename T>
 	T* NewAsset(const FString& Name, TArray<UPackage*>& Packages)
 	{
-		UPackage* Package = CreatePackage(*(FString(GeneratedPath) / Name));
+		UPackage* Package = CreatePackage(*(EnvGenGeneratedPath() / Name));
 		T* Asset = NewObject<T>(Package, *Name, RF_Public | RF_Standalone);
 		FAssetRegistryModule::AssetCreated(Asset);
 		Package->MarkPackageDirty();
@@ -3223,7 +3235,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 
 	UMaterial* MakeBuildingMaterial(float Roughness, TArray<UPackage*>& Packages)
 	{
-		return EnvGenArchitecture::MakeMaterial(GeneratedPath, Roughness, Packages);
+		return EnvGenArchitecture::MakeMaterial(EnvGenGeneratedPath(), Roughness, Packages);
 	}
 
 	/**
@@ -3362,7 +3374,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 			Component->SetCastContactShadow(false);
 			Component->SetRenderCustomDepth(true);
 			Component->SetCustomDepthStencilValue(Stencil);
-			EnvGenArchitecture::AttachCollision(Actor, CollisionDescription, GeneratedPath, FString::Printf(TEXT("SM_BuildingCollision_%d_%d"), Square.Key.X, Square.Key.Y), Packages);
+			EnvGenArchitecture::AttachCollision(Actor, CollisionDescription, EnvGenGeneratedPath(), FString::Printf(TEXT("SM_BuildingCollision_%d_%d"), Square.Key.X, Square.Key.Y), Packages);
 			Actors.Add(Actor);
 		}
 		return Actors;
@@ -3637,10 +3649,10 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		return false;
 	}
 	FString GeneratedDirectory, MapFile;
-	if (!FPackageName::TryConvertLongPackageNameToFilename(FString(GeneratedPath), GeneratedDirectory) ||
+	if (!FPackageName::TryConvertLongPackageNameToFilename(EnvGenGeneratedPath(), GeneratedDirectory) ||
 		!FPackageName::TryConvertLongPackageNameToFilename(State->MapPath, MapFile, FPackageName::GetMapPackageExtension()))
 	{
-		UE_LOG(LogEnvGen, Error, TEXT("cannot turn %s or %s into a file path"), GeneratedPath, *State->MapPath);
+		UE_LOG(LogEnvGen, Error, TEXT("cannot turn %s or %s into a file path"), *EnvGenGeneratedPath(), *State->MapPath);
 		return false;
 	}
 	const FString ReceiptPath = FPaths::ProjectSavedDir() / TEXT("EnvGen/build_receipt.json");
@@ -3937,15 +3949,18 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	}
 	State->StreetscapeReceipt->SetNumberField(TEXT("streetscape_lod0_components"),
 		LockEnvGenStreetscapeTerrainLOD(State->Landscape, State->StreetscapeActors));
-	if (!AddEnvGenAtmosphere(State->World, Manifest.Lighting, State->Packages, Error))
+	if (!EnvGenTileOnly())
 	{
-		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
-		return false;
+		if (!AddEnvGenAtmosphere(State->World, Manifest.Lighting, State->Packages, Error))
+		{
+			UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
+			return false;
+		}
+		AddSiteInfo(State->World, Manifest);
+		APlayerStart* PlayerStart = State->World->SpawnActor<APlayerStart>(FVector(0, 0, 150), FRotator::ZeroRotator);
+		PlayerStart->SetActorLabel(TEXT("EnvGenPlayerStart"));
+		State->World->GetWorldSettings()->DefaultGameMode = AEnvGenGameMode::StaticClass();
 	}
-	AddSiteInfo(State->World, Manifest);
-	APlayerStart* PlayerStart = State->World->SpawnActor<APlayerStart>(FVector(0, 0, 150), FRotator::ZeroRotator);
-	PlayerStart->SetActorLabel(TEXT("EnvGenPlayerStart"));
-	State->World->GetWorldSettings()->DefaultGameMode = AEnvGenGameMode::StaticClass();
 	for (UPackage* Package : State->Packages)
 	{
 		ForEachObjectWithPackage(Package, [&](UObject* Object)

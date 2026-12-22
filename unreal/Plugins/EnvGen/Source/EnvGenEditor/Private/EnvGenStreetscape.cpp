@@ -1,4 +1,5 @@
 #include "EnvGenStreetscape.h"
+#include "EnvGenPaths.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/StaticMeshComponent.h"
@@ -58,7 +59,7 @@ namespace
 	template <typename T>
 	T* Asset(const FString& Name, TArray<UPackage*>& Packages)
 	{
-		UPackage* Package = CreatePackage(*(TEXT("/Game/EnvGen/Generated/") + Name));
+		UPackage* Package = CreatePackage(*(EnvGenGeneratedPath() / Name));
 		T* Object = NewObject<T>(Package, *Name, RF_Public | RF_Standalone);
 		FAssetRegistryModule::AssetCreated(Object);
 		Package->MarkPackageDirty();

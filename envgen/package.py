@@ -51,7 +51,10 @@ def environment(name: str, manifest: dict, receipt: dict, engine: str) -> dict:
         "plugin": "Plugins/EnvGen",
         "georeference": manifest["georeference"],
         "tile": tile,
-        "landscape": {key: manifest["landscape"][key] for key in ("vertices", "min_m", "max_m") if key in manifest["landscape"]},
+        "landscape": {key: manifest["landscape"][key] for key in ("vertices", "min_m", "max_m")
+                      if key in manifest.get("landscape", {})},
+        # A map of many tiles lists them; each is its own level under Content/EnvGen/Tiles, loaded as a viewer nears.
+        "tiles": [{"id": tile["id"], "level": tile["level"], "offset_cm": tile["offset_cm"]} for tile in manifest.get("tiles", [])],
         "seed": manifest.get("seed"),
         "target_date": manifest.get("target_date"),
         # A package made from restricted sources stays with the team that made it.

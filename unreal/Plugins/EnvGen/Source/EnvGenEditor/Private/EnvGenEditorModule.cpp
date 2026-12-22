@@ -1,6 +1,8 @@
 #include "Containers/Ticker.h"
 #include "Editor.h"
 #include "EnvGenLevelBuild.h"
+#include "EnvGenPaths.h"
+#include "EnvGenWorldBuild.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Modules/ModuleManager.h"
@@ -14,11 +16,30 @@ class FEnvGenEditorModule : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
-		if (IsRunningCommandlet() || !FParse::Value(FCommandLine::Get(), TEXT("EnvGenManifest="), ManifestPath))
+		if (IsRunningCommandlet())
+		{
+			return;
+		}
+		// -EnvGenWorld=<world.json> assembles a map of many tiles from tile levels that were built before.
+		if (FParse::Value(FCommandLine::Get(), TEXT("EnvGenWorld="), WorldPath))
+		{
+			FEditorDelegates::OnEditorInitialized.AddRaw(this, &FEnvGenEditorModule::OnEditorReadyForWorld);
+			return;
+		}
+		if (!FParse::Value(FCommandLine::Get(), TEXT("EnvGenManifest="), ManifestPath))
 		{
 			return;
 		}
 		FParse::Value(FCommandLine::Get(), TEXT("EnvGenMap="), MapPath);
+		// -EnvGenTile=<id> builds one tile of such a map into its own folder, without a sky of its own.
+		FString TileId;
+		if (FParse::Value(FCommandLine::Get(), TEXT("EnvGenTile="), TileId))
+		{
+			const FString TileRoot = TEXT("/Game/EnvGen/Tiles") / TileId;
+			MapPath = TileRoot / TEXT("Tile");
+			EnvGenGeneratedPath() = TileRoot / TEXT("Generated");
+			EnvGenTileOnly() = true;
+		}
 		FParse::Value(FCommandLine::Get(), TEXT("EnvGenMaterials="), MaterialsDirectory);
 		FEditorDelegates::OnEditorInitialized.AddRaw(this, &FEnvGenEditorModule::OnEditorReady);
 	}
@@ -30,6 +51,18 @@ public:
 	}
 
 private:
+	void OnEditorReadyForWorld(double)
+	{
+		FString Error;
+		const bool bBuilt = BuildEnvGenWorld(WorldPath, Error);
+		if (!bBuilt)
+		{
+			UE_LOG(LogTemp, Error, TEXT("EnvGen world: %s"), *Error);
+			GLog->Flush();
+		}
+		FPlatformMisc::RequestExitWithStatus(!bBuilt, bBuilt ? 0 : 1);
+	}
+
 	void OnEditorReady(double)
 	{
 		if (!Build.Start(ManifestPath, MapPath, MaterialsDirectory))
@@ -58,6 +91,7 @@ private:
 
 	FString ManifestPath;
 	FString MapPath;
+	FString WorldPath;
 	FString MaterialsDirectory;
 	FEnvGenLevelBuild Build;
 	FTSTicker::FDelegateHandle Ticker;

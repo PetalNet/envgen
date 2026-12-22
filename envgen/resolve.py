@@ -37,7 +37,7 @@ OVERPASS = (
 QUAD_M = 0.5
 STEP_M = 63.0
 # One Landscape holds a tile up to this side at half a metre. Larger maps are several tiles.
-MAX_TILE_M = 2016.0
+MAX_TILE_M = 1008.0
 # The coarse surround is this many times the tile's side.
 CONTEXT_FACTOR = 4
 

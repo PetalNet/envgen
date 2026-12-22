@@ -113,11 +113,15 @@ def run(
     if until not in STAGES:
         raise PipelineError(f"--until must be one of {', '.join(STAGES)}")
     home = home or default_home()
+    layers = layers if layers is not None else frozenset({"buildings", "reflectance", "roads"})
+    if site is None and lat is not None and lon is not None and resolving.tile_side(size_m) > resolving.MAX_TILE_M:
+        return run_world(name=name, lat=lat, lon=lon, size_m=size_m, target_date=target_date, seed=seed, layers=layers,
+                         home=home, library=library, engine=engine, until=until, lot_dressing=lot_dressing,
+                         distributable=distributable, fresh=fresh, say=say)
     job = Run(name, home, library, say)
     if fresh:
         job.state = {"done": {}}
     cache = home / "cache"
-    layers = layers if layers is not None else frozenset({"buildings", "reflectance", "roads"})
 
     # resolve
     started = time.time()
@@ -203,14 +207,149 @@ def run(
     return job.state
 
 
-def capture(job: Run, manifest: dict, engine_root: Path, target: Path, timeout_s: int = 3600) -> None:
+def run_world(
+    *, name: str, lat: float, lon: float, size_m: float, target_date: str, seed: int, layers: frozenset[str],
+    home: Path, library: Path | None, engine: str | None, until: str, lot_dressing: str, distributable: bool,
+    fresh: bool, say=print,
+) -> dict:
+    """A map of many tiles: every tile through resolve, data and level, then the level that joins them.
+
+    Tiles are built from the middle outwards and each is recorded as it finishes, so a run that stops resumes
+    at the next tile. A tile that cannot be built (a source with a gap, say) is reported and left as its
+    neighbours' far ground; running the command again tries it again.
+    """
+    from pyproj import Transformer
+
+    from . import world as worlds
+    from .build import build as build_data
+
+    job = Run(name, home, library, say)
+    if fresh:
+        job.state = {"done": {}}
+    cache = home / "cache"
+    plan = worlds.layout(lat, lon, size_m)
+    order = worlds.nearest_first(plan)
+    to_ll = Transformer.from_crs(plan["crs"], 4326, always_xy=True)
+    tiles_state = job.state.setdefault("tiles", {})
+    plan_key = {"lat": lat, "lon": lon, "count": plan["count"], "target_date": target_date, "seed": seed, "layers": sorted(layers)}
+    if job.state.get("plan") != plan_key:
+        tiles_state.clear()
+        job.state["plan"] = plan_key
+    say(f"[world] {name}: {plan['count']} x {plan['count']} tiles of {plan['tile_m']:.0f} m, {plan['size_m'] / 1000:.1f} km a side")
+
+    def save() -> None:
+        job.state_path.write_text(json.dumps(job.state, indent="\t") + "\n")
+
+    engine_root = find_engine(engine) if STAGES.index(until) >= STAGES.index("level") else None
+    if engine_root and sys.platform != "win32":
+        raise PipelineError("the level stage runs the Unreal editor and needs Windows")
+    materials = home / "materials"
+    log = job.work / "level.log"
+    plugin = _tree_digest(UNREAL / "Plugins")
+    compiled = False
+    built, failed = [], []
+    for number, tile in enumerate(order, 1):
+        record = tiles_state.setdefault(tile["id"], {})
+        tile_dir = job.work / "tiles" / tile["id"]
+        site_dir, build_dir = tile_dir / "site", tile_dir / "build"
+        started = time.time()
+        try:
+            if not (record.get("resolved") and (site_dir / "site.json").is_file()):
+                say(f"[tile {number}/{len(order)} {tile['id']}] finding sources")
+                tile_lon, tile_lat = to_ll.transform(tile["east_m"], tile["north_m"])
+                resolving.resolve(tile_lat, tile_lon, plan["tile_m"], f"{name}-{tile['id']}", site_dir,
+                                  target_date=target_date, seed=seed, cache=cache, layers=layers,
+                                  log=lambda line: None, frame=(plan["crs"], tile["east_m"], tile["north_m"]),
+                                  surround=False)
+                record["resolved"] = True
+                save()
+            if until != "resolve":
+                say(f"[tile {number}/{len(order)} {tile['id']}] rasters and plan")
+                manifest = build_data(site_dir / "site.json", build_dir, cache, internal_build=not distributable,
+                                      lot_dressing=lot_dressing)
+                data_key = _digest(build_dir / "build.json")
+                level_key = {"data": data_key, "engine": engine_root.name if engine_root else None, "plugin": plugin}
+                if engine_root and record.get("level") != level_key:
+                    say(f"[tile {number}/{len(order)} {tile['id']}] level")
+                    if not compiled:
+                        _powershell(UNREAL / "fetch-materials.ps1", "-Directory", str(materials), log=log)
+                    arguments = ["-EngineRoot", str(engine_root), "-WorkDir", str(job.host), "-Manifest",
+                                 str(build_dir / "build.json"), "-Materials", str(materials), "-Tile", tile["id"],
+                                 "-TimeoutSeconds", "14400", "-InternalBuild"]
+                    if compiled:
+                        arguments.append("-SkipCompile")
+                    _powershell(UNREAL / "build-level.ps1", *arguments, log=log)
+                    compiled = True
+                    record["level"] = level_key
+                    record["seconds"] = round(time.time() - started, 1)
+                    record.pop("error", None)
+                    job.state["done"].pop("level", None)
+                    save()
+                if record.get("level") == level_key or not engine_root:
+                    built.append(tile | {"build": str(build_dir), "internal_only": bool(manifest.get("internal_only"))})
+        except (PipelineError, SiteError, resolving.ResolveError, OSError, ValueError, RuntimeError) as error:
+            record["error"] = f"{type(error).__name__}: {error}"[:2000]
+            failed.append(tile["id"])
+            save()
+            say(f"[tile {number}/{len(order)} {tile['id']}] failed and left as far ground: {record['error'].splitlines()[0]}")
+    if until in ("resolve", "data"):
+        return job.state
+    if not built:
+        raise PipelineError(f"no tile of {name} could be built; see {job.state_path}")
+    if distributable and any(tile["internal_only"] for tile in built):
+        raise PipelineError("a distributable map cannot hold tiles made from restricted sources")
+
+    job.build_json.parent.mkdir(parents=True, exist_ok=True)
+    world = worlds.write_world(plan, built, name, job.build_json)
+    world_key = {"tiles": {tile["id"]: tiles_state[tile["id"]]["level"] for tile in built}}
+    if not job.done("level", world_key):
+        started = time.time()
+        say(f"[level] joining {len(built)} tiles into one map")
+        arguments = ["-EngineRoot", str(engine_root), "-WorkDir", str(job.host), "-World", str(job.build_json),
+                     "-TimeoutSeconds", "14400", "-InternalBuild"]
+        if compiled:
+            arguments.append("-SkipCompile")
+        _powershell(UNREAL / "build-level.ps1", *arguments, log=log)
+        receipt = json.loads((job.host / "Saved/EnvGen/build_receipt.json").read_text(encoding="utf-8-sig"))
+        job.finish("level", world_key, started, receipt={k: receipt.get(k) for k in ("succeeded", "tiles")},
+                   failed_tiles=failed)
+    if until == "level":
+        return job.state
+
+    captures = job.work / "captures"
+    if not job.done("capture", {"level": world_key}):
+        started = time.time()
+        say(f"[capture] photographing the map into {captures}")
+        centre = json.loads((Path(built[0]["build"]) / "build.json").read_text())
+        capture(job, centre, engine_root, captures, world=world, centre_build=Path(built[0]["build"]))
+        job.finish("capture", {"level": world_key}, started, frames=len(list(captures.glob("*.png"))))
+    if until == "capture":
+        return job.state
+
+    target = job.library / name
+    if not job.done("package", {"level": world_key}) or not (target / "environment.json").is_file():
+        started = time.time()
+        say(f"[package] writing {target}")
+        from .package import write_package
+
+        write_package(job, target, world, engine_root)
+        job.finish("package", {"level": world_key}, started, path=str(target))
+    say(f"done: {target}" + (f" ({len(failed)} tiles could not be built: {', '.join(failed)})" if failed else ""))
+    return job.state
+
+
+def capture(job: Run, manifest: dict, engine_root: Path, target: Path, timeout_s: int = 3600, *,
+            world: dict | None = None, centre_build: Path | None = None) -> None:
     """Open the built map in the editor and take the planned screenshots, then lay them out on one sheet."""
     from . import views
 
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
-    plan = views.write_plan(manifest, job.build_json.parent, job.work / "capture-plan.json")
+    if world:
+        plan = views.write_world_plan(world, manifest, centre_build, job.work / "capture-plan.json")
+    else:
+        plan = views.write_plan(manifest, job.build_json.parent, job.work / "capture-plan.json")
     editor = engine_root / "Engine/Binaries/Win64/UnrealEditor.exe"
     command = [str(editor), str(job.host / "EnvGenHost.uproject"), "/Game/EnvGen/Maps/Site",
                f"-ExecutePythonScript={UNREAL / 'capture.py'}", "-RenderOffscreen", "-unattended", "-nosplash", "-nop4",

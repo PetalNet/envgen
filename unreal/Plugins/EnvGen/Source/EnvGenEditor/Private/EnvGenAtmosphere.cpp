@@ -1,4 +1,5 @@
 #include "EnvGenAtmosphere.h"
+#include "EnvGenPaths.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/DirectionalLightComponent.h"
@@ -60,7 +61,7 @@ bool AddEnvGenAtmosphere(UWorld* World, const FEnvGenLighting& Lighting, TArray<
 	UE_LOG(LogTemp, Display, TEXT("EnvGen atmosphere: elevation=%.3f grid_azimuth=%.3f mie_coefficient=%.6f ground_lux=%.1f outer_lux=%.1f"),
 		Lighting.ElevationDeg, Lighting.GridAzimuthDeg, Air->MieScatteringScale, Lighting.SunLux, Beam->Intensity);
 
-	UPackage* CloudPackage = CreatePackage(TEXT("/Game/EnvGen/Generated/M_AtmosphereClouds"));
+	UPackage* CloudPackage = CreatePackage(*(EnvGenGeneratedPath() / TEXT("M_AtmosphereClouds")));
 	UMaterialInstanceConstant* FairWeather = NewObject<UMaterialInstanceConstant>(CloudPackage, TEXT("M_AtmosphereClouds"), RF_Public | RF_Standalone);
 	FAssetRegistryModule::AssetCreated(FairWeather);
 	FairWeather->SetParentEditorOnly(CloudMaterial);

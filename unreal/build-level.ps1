@@ -14,6 +14,10 @@ param(
 	[Parameter(Mandatory)] [string] $WorkDir,
 	[string] $Manifest,
 	[string] $Materials,
+	# One tile of a map of many tiles: built into its own folder, with no sky of its own.
+	[string] $Tile,
+	# The manifest of a map of many tiles whose tiles are already built in WorkDir: builds the level that joins them.
+	[string] $World,
 	[string[]] $ExtraPlugin = @(),
 	[string] $DroneClass,
 	[switch] $InternalBuild,
@@ -70,6 +74,25 @@ if (-not $SkipCompile) {
 	if ($LASTEXITCODE -ne 0) { throw "compile failed ($LASTEXITCODE)" }
 }
 
+if ($World) {
+	$editor = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+	$arguments = @("`"$project`"", "-EnvGenWorld=`"$((Resolve-Path $World).Path)`"", '-RenderOffscreen', '-unattended', '-nosplash', '-nopause', '-stdout')
+	if ($InternalBuild) { $arguments += '-EnvGenInternalBuild' }
+	$process = Start-Process $editor -ArgumentList $arguments -PassThru -NoNewWindow
+	$null = $process.Handle
+	if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+		$process.Kill()
+		throw "the world build did not finish within $TimeoutSeconds s"
+	}
+	if ($null -eq $process.ExitCode -or $process.ExitCode -ne 0) { throw "the world build failed (exit code '$($process.ExitCode)')" }
+	if (-not (Test-Path $receipt)) { throw 'the editor exited without building the world: no receipt was written' }
+	$result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+	if ($result.succeeded -isnot [bool] -or -not $result.succeeded) { throw 'unsuccessful world build receipt' }
+	$result | Add-Member -NotePropertyName internal_only -NotePropertyValue ([bool]$InternalBuild) -Force
+	$result | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $receipt -Encoding UTF8
+	Get-Content $receipt
+}
+
 if ($Manifest) {
 	if (-not $Materials) { throw 'a level build needs -Materials, the directory fetch-materials.ps1 filled' }
 	# The editor changes its working directory, so it needs an absolute path.
@@ -79,6 +102,7 @@ if ($Manifest) {
 	$editor = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 	$arguments = @("`"$project`"", "-EnvGenManifest=`"$manifestPath`"", "-EnvGenMaterials=`"$((Resolve-Path $Materials).Path)`"", '-RenderOffscreen', '-unattended', '-nosplash', '-nopause', '-stdout')
 	if ($InternalBuild) { $arguments += '-EnvGenInternalBuild' }
+	if ($Tile) { $arguments += "-EnvGenTile=$Tile" }
 	$process = Start-Process $editor -ArgumentList $arguments -PassThru -NoNewWindow
 	# Windows PowerShell only reports ExitCode for a process whose handle was read before it exited.
 	$null = $process.Handle

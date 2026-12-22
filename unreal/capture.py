@@ -23,7 +23,14 @@ FIRST_S = 25.0
 unreal.EditorPythonScripting.set_keep_python_script_alive(True)
 world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-not_ground = [actor for actor in actors.get_all_level_actors() if "Landscape" not in actor.get_class().get_name()]
+
+
+def not_ground():
+    """Everything a ground trace passes through: all but the terrain, and a far stand-in while it is the ground."""
+    return [actor for actor in actors.get_all_level_actors()
+            if "Landscape" not in actor.get_class().get_name()
+            and not (actor.get_actor_label().startswith("EnvGenFar_") and not actor.is_hidden_ed())]
+
 camera = actors.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(0, 0, 10000))
 lens = camera.get_component_by_class(unreal.CameraComponent)
 lens.set_editor_property("constrain_aspect_ratio", False)
@@ -33,10 +40,37 @@ state = {"ready": time.monotonic() + FIRST_S, "index": 0, "task": None, "posed":
 def ground_cm(x, y):
     hit = unreal.SystemLibrary.line_trace_single_for_objects(
         world, unreal.Vector(x, y, 500000), unreal.Vector(x, y, -500000), [unreal.ObjectTypeQuery.OBJECT_TYPE_QUERY1],
-        False, not_ground, unreal.DrawDebugTrace.NONE, True)
+        False, not_ground(), unreal.DrawDebugTrace.NONE, True)
     if hit is None:
         raise RuntimeError(f"no ground under {x:.0f}, {y:.0f} cm")
     return hit.to_tuple()[4].z
+
+
+loaded = {}
+
+
+def load_tiles(x, y):
+    """In a map of many tiles the editor holds only the far stand-ins; bring in the tiles this view stands near."""
+    half = plan["tile_cm"] / 2
+    changed = False
+    for tile in plan["tiles"]:
+        ox, oy, oz = tile["offset_cm"]
+        distance = (max(abs(x - ox) - half, 0) ** 2 + max(abs(y - oy) - half, 0) ** 2) ** 0.5
+        if distance > plan["load_cm"] or tile["id"] in loaded:
+            continue
+        streaming = unreal.EditorLevelUtils.add_level_to_world_with_transform(
+            world, tile["level"], unreal.LevelStreamingAlwaysLoaded,
+            unreal.Transform(location=unreal.Vector(ox, oy, oz)))
+        if streaming is None:
+            raise RuntimeError(f"tile {tile['id']} did not load from {tile['level']}")
+        loaded[tile["id"]] = streaming
+        for actor in actors.get_all_level_actors():
+            if actor.get_actor_label() == "EnvGenFar_" + tile["id"]:
+                actor.set_actor_hidden_in_game(True)
+                actor.set_is_temporarily_hidden_in_editor(True)
+                actor.set_actor_enable_collision(False)
+        changed = True
+    return changed
 
 
 def finish(error=None):
@@ -70,6 +104,10 @@ def tick(_delta):
         if not state["posed"]:
             # X is grid north and Y grid east, in centimetres from the tile centre.
             x, y = 100 * view["north_m"], 100 * view["east_m"]
+            if plan.get("tiles") and view["agl_m"] < 400 and load_tiles(x, y):
+                # The tile's ground, grass and trees need a while to arrive before anything is measured on them.
+                state["ready"] = now + FIRST_S
+                return
             where = unreal.Vector(x, y, ground_cm(x, y) + 100 * view["agl_m"])
             rotation = unreal.Rotator(roll=0, pitch=view["pitch_deg"], yaw=view["heading_deg"])
             if view.get("conditions"):

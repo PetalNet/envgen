@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-LEVELS = ("high", "low", "eye", "close", "conditions")
+LEVELS = ("high", "low", "eye", "close", "world", "conditions")
 # What the live conditions are checked against: one view through a day, the weather and the year.
 CONDITIONS = (
     ("dawn", "time=6.2 day=172 cloud=0.2 fog=0.15 rain=0 snow=0"),
@@ -114,6 +114,39 @@ def write_plan(manifest: dict, build: Path, target: Path) -> Path:
         "grid_yaw_deg": geo.get("true_north_from_grid_north_deg", 0.0),
         "resolution": [1920, 1080],
         "views": plan(manifest, build),
+    }, indent="\t") + "\n")
+    return target
+
+
+def write_world_plan(world: dict, centre_manifest: dict, centre_build: Path, target: Path) -> Path:
+    """The plan for a map of many tiles: the standard views in its middle tile, and the whole map from above.
+
+    The editor shows only the far stand-ins until tiles are loaded, so the plan lists the tiles and how near a
+    view must be to one for it to be loaded before the frame is taken.
+    """
+    middle = world["tiles"][0]
+    north_m, east_m = middle["offset_cm"][0] / 100, middle["offset_cm"][1] / 100
+    views = []
+    for view in plan(centre_manifest, centre_build):
+        views.append(view | {"east_m": view["east_m"] + east_m, "north_m": view["north_m"] + north_m})
+    side = world["tile"]["world_size_m"]
+    whole = [_view("world-overview", "world", 0, 0, side * 0.8, 0, -89.9, 70)]
+    for index, bearing in enumerate((45, 135, 225, 315)):
+        whole.append(_looking_at(f"world-oblique-{index + 1}", "world", (0, 0), side * 0.55, bearing, 450, -20))
+    # A walk outwards from the middle along the ground, to see tiles meet.
+    for index, bearing in enumerate((90, 0)):
+        east = east_m + (world["tile"]["size_m"] / 2 - 20) * math.sin(math.radians(bearing))
+        north = north_m + (world["tile"]["size_m"] / 2 - 20) * math.cos(math.radians(bearing))
+        whole.append(_view(f"world-seam-{index + 1}", "world", east, north, 12, bearing, -10))
+    first_conditions = next((i for i, view in enumerate(views) if view["level"] == "conditions"), len(views))
+    views[first_conditions:first_conditions] = whole
+    target.write_text(json.dumps({
+        "grid_yaw_deg": world["georeference"].get("true_north_from_grid_north_deg", 0.0),
+        "resolution": [1920, 1080],
+        "tile_cm": world["tile"]["size_m"] * 100,
+        "load_cm": 35000,
+        "tiles": [{"id": tile["id"], "level": tile["level"], "offset_cm": tile["offset_cm"]} for tile in world["tiles"]],
+        "views": views,
     }, indent="\t") + "\n")
     return target
 
