@@ -422,6 +422,8 @@ def _digest(path: Path) -> str:
 
 def _materials_digest() -> str:
     """Which ground scans the level is built with."""
+    import hashlib
+
     return hashlib.sha256((UNREAL / "materials.json").read_bytes()).hexdigest()[:16]
 
 
