@@ -42,6 +42,10 @@ struct ENVGEN_API FEnvGenConditions
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Conditions", meta = (ClampMin = 0, ClampMax = 1))
 	float Snow = 0;
 
+	/** Snow falling, 0 none to 1 heavy. Rain falls as `Rain` says; neither changes what lies on the ground by itself. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Conditions", meta = (ClampMin = 0, ClampMax = 1))
+	float Snowfall = 0;
+
 	/** Wind speed in metres a second at 10 m. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Conditions", meta = (ClampMin = 0, ClampMax = 40))
 	float WindSpeedMps = 2;
@@ -58,10 +62,10 @@ struct ENVGEN_API FEnvGenConditions
  *
  * Conditions are set live in any of three ways:
  *   Blueprint or C++    SetConditions, or the single setters
- *   console             envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 wind=6 winddir=270
+ *   console             envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 snowfall=0 wind=6 winddir=270
  *   a file              start with -EnvGenConditions=<file.json>; the file is read again whenever it changes
  *
- * The file holds any of: solar_time_hours, day_of_year, cloud_cover, fog, rain, snow, wind_speed_mps, wind_from_deg.
+ * The file holds any of: solar_time_hours, day_of_year, cloud_cover, fog, rain, snow, snowfall, wind_speed_mps, wind_from_deg.
  */
 UCLASS()
 class ENVGEN_API AEnvGenEnvironment : public AInfo
@@ -90,7 +94,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Exposure")
 	bool bExposureFollowsLight = true;
 
-	/** Scalars written for materials: Season, Leaf, Autumn, Wetness, Snow, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
+	/** Scalars written for materials: Season, Leaf, Autumn, Wetness, Snow, Rainfall, Snowfall, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
 	UPROPERTY(EditAnywhere, Category = "Materials")
 	TObjectPtr<UMaterialParameterCollection> Parameters;
 

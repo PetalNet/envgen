@@ -5,6 +5,7 @@
 class UMaterialInterface;
 class UMaterialParameterCollection;
 class UPackage;
+class UWorld;
 
 /** The one collection every generated material reads the weather from, shared by all tiles of a project. */
 UMaterialParameterCollection* EnvGenConditionsCollection();
@@ -18,3 +19,9 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages);
  * Returns the material given where it cannot be copied.
  */
 UMaterialInterface* EnvGenSeasonalLeaf(UMaterialInterface* Leaf);
+
+/**
+ * Put falling rain and snow in the level: one mesh of streaks and flakes that keeps itself round whoever is looking,
+ * falls and drifts with the wind, and is as dense as the Rainfall and Snowfall scalars say. Nothing shows at zero.
+ */
+void EnvGenAddPrecipitation(UWorld* World);

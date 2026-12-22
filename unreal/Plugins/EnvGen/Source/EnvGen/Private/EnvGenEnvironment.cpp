@@ -63,7 +63,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs SetCommand(
 		TEXT("envgen.Set"),
-		TEXT("Set live conditions: envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 wind=6 winddir=270"),
+		TEXT("Set live conditions: envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 snowfall=0 wind=6 winddir=270"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (AEnvGenEnvironment* Environment = AEnvGenEnvironment::Find(World))
@@ -230,6 +230,8 @@ void AEnvGenEnvironment::Apply()
 		Set(TEXT("Autumn"), float(Ramp(Day, 268 - Shift, 300 - Shift)));
 		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
 		Set(TEXT("Snow"), Conditions.Snow);
+		Set(TEXT("Rainfall"), Conditions.Rain);
+		Set(TEXT("Snowfall"), Conditions.Snowfall);
 		Set(TEXT("WindSpeed"), Conditions.WindSpeedMps);
 		// The direction the air moves towards, in world X (north) and Y (east).
 		Set(TEXT("WindDirX"), float(FMath::Cos(Wind)));
@@ -299,6 +301,7 @@ FString AEnvGenEnvironment::SetFromText(const FString& Text)
 		else if (Key == TEXT("fog")) Next.Fog = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("rain")) Next.Rain = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("snow")) Next.Snow = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("snowfall")) Next.Snowfall = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("wind") || Key == TEXT("wind_speed_mps")) Next.WindSpeedMps = FMath::Max(0.0f, Number);
 		else if (Key == TEXT("winddir") || Key == TEXT("wind_from_deg")) Next.WindFromDeg = Number;
 		else Unknown.Add(Key);

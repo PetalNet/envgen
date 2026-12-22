@@ -2593,7 +2593,12 @@ float wood=1-smoothstep(0.16,0.26,Growth.b+edge*saturate(Growth.b*8)*saturate((0
 #undef H
 float luma=dot(Pattern,float3(0.3,0.6,0.1));
 float3 leaf=lerp(float3(0.060,0.050,0.038),float3(0.090,0.074,0.054),n)*clamp(1+(luma-1)*2.2,0.35,1.6);
-return lerp(Lawn,leaf,wood);)");
+// Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
+// not the bright green of a lawn in the sun.
+float shaded=(1-smoothstep(0.40,0.45,Growth.b))*(1-wood);
+float lawnLuma=dot(Lawn,float3(0.3,0.6,0.1));
+float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.55);
+return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 					SurfaceAlbedo = Litter;
 				}
 			}
@@ -3485,6 +3490,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 		Environment->Conditions.DayOfYear = Manifest.Lighting.DayOfYear;
 		Environment->Conditions.SolarTimeHours = float(Manifest.Lighting.SolarTimeHours);
 		Environment->Parameters = EnvGenConditionsCollection();
+		EnvGenAddPrecipitation(World);
 	}
 
 	/**

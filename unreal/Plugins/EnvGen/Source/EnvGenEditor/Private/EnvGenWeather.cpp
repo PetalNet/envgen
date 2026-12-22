@@ -6,7 +6,17 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "Materials/MaterialExpressionCameraPositionWS.h"
 #include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTime.h"
+#include "MeshDescription.h"
+#include "StaticMeshAttributes.h"
+#include "StaticMeshCompiler.h"
 #include "Materials/MaterialExpressionGetMaterialAttributes.h"
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -20,7 +30,7 @@ namespace
 	const TCHAR* CollectionPath = TEXT("/Game/EnvGen/Shared/MPC_Conditions");
 	// What AEnvGenEnvironment writes. Defaults are a dry summer day with no wind.
 	const TPair<const TCHAR*, float> Scalars[] = {
-		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("WindSpeed"), 0.f},
+		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
 		{TEXT("WindDirX"), 1.f}, {TEXT("WindDirY"), 0.f}, {TEXT("Daylight"), 1.f}};
 }
 
@@ -162,13 +172,13 @@ UMaterialInterface* EnvGenSeasonalLeaf(UMaterialInterface* Leaf)
 		return Leaf;
 	}
 	const FString Folder = TEXT("/Game/EnvGen/Shared/Trees/");
-	const FString InstanceName = TEXT("MI_Seasons_") + Instance->GetName();
+	const FString InstanceName = TEXT("MI_Year_") + Instance->GetName();
 	if (UMaterialInterface* Existing = LoadObject<UMaterialInterface>(nullptr, *(Folder + InstanceName + TEXT(".") + InstanceName), nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		return Existing;
 	}
 	TArray<UPackage*> Created;
-	const FString MasterName = TEXT("M_Seasons_") + Master->GetName();
+	const FString MasterName = TEXT("M_Year_") + Master->GetName();
 	UMaterial* Seasonal = LoadObject<UMaterial>(nullptr, *(Folder + MasterName + TEXT(".") + MasterName), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!Seasonal)
 	{
@@ -220,7 +230,7 @@ warm=lerp(warm,float3(0.30,0.19,0.09),saturate(turn*1.6-1.0+spray*0.4));
 float3 colour=lerp(Colour.rgb,warm*(0.35+luma*4.0),turn);
 float keep=step(spray*0.8+tree*0.2,Leaf*1.02-0.01);
 #undef H
-Kept=Mask*keep;
+Kept=saturate(Mask)*keep;
 return colour;)");
 		Year->RebuildOutputs();
 		auto* Set = CastChecked<UMaterialExpressionSetMaterialAttributes>(Make(UMaterialExpressionSetMaterialAttributes::StaticClass(), 100));
@@ -237,6 +247,11 @@ return colour;)");
 	UMaterialInstanceConstant* Copy = DuplicateObject<UMaterialInstanceConstant>(Instance, Package, *InstanceName);
 	Copy->SetFlags(RF_Public | RF_Standalone);
 	Copy->SetParentEditorOnly(Seasonal);
+	// The engine's leaves are solid geometry drawn opaque; a leaf that has fallen has to be cut out.
+	Copy->BasePropertyOverrides.bOverride_BlendMode = true;
+	Copy->BasePropertyOverrides.BlendMode = BLEND_Masked;
+	Copy->BasePropertyOverrides.bOverride_OpacityMaskClipValue = true;
+	Copy->BasePropertyOverrides.OpacityMaskClipValue = 0.333f;
 	Copy->PostEditChange();
 	FAssetRegistryModule::AssetCreated(Copy);
 	Package->MarkPackageDirty();
@@ -244,4 +259,192 @@ return colour;)");
 	// Saved at once, like the collection: every tile's trees refer to them, whichever tile is built first.
 	UEditorLoadingAndSavingUtils::SavePackages(Created, false);
 	return Copy;
+}
+
+namespace
+{
+	// The air round the viewer that holds precipitation, and how many streaks and flakes share it.
+	const FVector3f PrecipitationBoxCm(3000, 3000, 2400);
+	const int32 PrecipitationCount = 12000;
+
+	UMaterial* PrecipitationMaterial(TArray<UPackage*>& Created)
+	{
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation");
+		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			return Existing;
+		}
+		UPackage* Package = CreatePackage(Path);
+		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation"), RF_Public | RF_Standalone);
+		Material->BlendMode = BLEND_Translucent;
+		Material->TwoSided = true;
+		Material->TranslucencyLightingMode = TLM_VolumetricNonDirectional;
+		UMaterialParameterCollection* Collection = EnvGenConditionsCollection();
+		const auto Make = [&](UClass* Class, int32 Y) { return UMaterialEditingLibrary::CreateMaterialExpression(Material, Class, -600, Y); };
+		const auto Scalar = [&](const TCHAR* Name, int32 Y)
+		{
+			auto* Parameter = CastChecked<UMaterialExpressionCollectionParameter>(Make(UMaterialExpressionCollectionParameter::StaticClass(), Y));
+			Parameter->Collection = Collection;
+			Parameter->ParameterName = Name;
+			Parameter->ParameterId = Collection->GetParameterId(Name);
+			return Parameter;
+		};
+		const auto Coordinate = [&](int32 Index, int32 Y)
+		{
+			auto* Node = CastChecked<UMaterialExpressionTextureCoordinate>(Make(UMaterialExpressionTextureCoordinate::StaticClass(), Y));
+			Node->CoordinateIndex = Index;
+			return Node;
+		};
+		UMaterialExpression* Corner = Coordinate(0, 0);
+		UMaterialExpression* SeedA = Coordinate(1, 100);
+		UMaterialExpression* SeedB = Coordinate(2, 200);
+		UMaterialExpression* Camera = Make(UMaterialExpressionCameraPositionWS::StaticClass(), 300);
+		UMaterialExpression* Here = Make(UMaterialExpressionWorldPosition::StaticClass(), 400);
+		CastChecked<UMaterialExpressionWorldPosition>(Here)->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
+		const auto Custom = [&](int32 Y, ECustomMaterialOutputType Type, std::initializer_list<TPair<const TCHAR*, UMaterialExpression*>> Inputs, const TCHAR* Code)
+		{
+			auto* Node = CastChecked<UMaterialExpressionCustom>(Make(UMaterialExpressionCustom::StaticClass(), Y));
+			Node->OutputType = Type;
+			Node->Inputs.Empty();
+			for (const auto& Pair : Inputs)
+			{
+				FCustomInput& Input = Node->Inputs.AddDefaulted_GetRef();
+				Input.InputName = Pair.Key;
+				Input.Input.Connect(0, Pair.Value);
+			}
+			Node->Code = Code;
+			return Node;
+		};
+		// A streak or flake is one quad. Its seed places it in a box of air that wraps round the camera, so it
+		// is always raining where you are and nowhere else; it falls, drifts with the wind, and faces the viewer.
+		const FString Box = FString::Printf(TEXT("float3 Box=float3(%.1f,%.1f,%.1f);\n"), PrecipitationBoxCm.X, PrecipitationBoxCm.Y, PrecipitationBoxCm.Z);
+		UMaterialExpressionCustom* Offset = Custom(600, CMOT_Float3,
+			{{TEXT("Corner"), Corner}, {TEXT("SeedA"), SeedA}, {TEXT("SeedB"), SeedB}, {TEXT("Cam"), Camera}, {TEXT("Here"), Here},
+			 {TEXT("T"), Make(UMaterialExpressionTime::StaticClass(), 500)}, {TEXT("Rain"), Scalar(TEXT("Rainfall"), 520)},
+			 {TEXT("Snow"), Scalar(TEXT("Snowfall"), 540)}, {TEXT("WindX"), Scalar(TEXT("WindDirX"), 560)},
+			 {TEXT("WindY"), Scalar(TEXT("WindDirY"), 580)}, {TEXT("WindSpeed"), Scalar(TEXT("WindSpeed"), 590)}},
+			*(Box + TEXT(R"(float snow=step(0.5,SeedB.y);
+float rnd=frac(SeedB.y*2.0);
+float alive=step(rnd*0.98+0.01,snow>0.5?Snow:Rain);
+float3 wind=float3(WindX,WindY,0)*WindSpeed*100.0*(snow>0.5?0.8:0.3);
+float3 vel=wind+float3(0,0,-(snow>0.5?130.0:850.0)*(0.8+0.4*rnd));
+float3 p=float3(SeedA.x,SeedA.y,SeedB.x)*Box+vel*T;
+if(snow>0.5) p.xy+=sin(T*1.3+rnd*40.0+float2(0,1.7))*22.0;
+float3 rel=frac((p-Cam)/Box+0.5)-0.5;
+float3 centre=Cam+rel*Box;
+float3 toCam=normalize(Cam-centre);
+float3 along=snow>0.5?float3(0,0,1):normalize(vel);
+float3 across=normalize(cross(along,toCam)+1e-5);
+float2 size=snow>0.5?float2(1.4,1.4)*(0.7+0.6*rnd):float2(0.45,38.0);
+float3 at=centre+(across*(Corner.x-0.5)*size.x+along*(Corner.y-0.5)*size.y)*alive;
+return at-Here;)")));
+		UMaterialExpressionCustom* Colour = Custom(800, CMOT_Float3, {{TEXT("SeedB"), SeedB}},
+			TEXT("return step(0.5,SeedB.y)>0.5?float3(0.92,0.93,0.95):float3(0.62,0.66,0.70);"));
+		UMaterialExpressionCustom* Opacity = Custom(900, CMOT_Float1,
+			{{TEXT("Corner"), Corner}, {TEXT("SeedB"), SeedB}, {TEXT("Cam"), Camera}, {TEXT("Pixel"), Make(UMaterialExpressionWorldPosition::StaticClass(), 950)}},
+			*(Box + TEXT(R"(float snow=step(0.5,SeedB.y);
+float2 c=abs(Corner-0.5)*2.0;
+float shape=snow>0.5?saturate(1.0-dot(c,c)):saturate(1.0-c.x)*saturate(1.0-c.y*c.y);
+float3 away=abs(Pixel-Cam)/(Box*0.5);
+float edge=1.0-smoothstep(0.7,1.0,max(away.x,max(away.y,away.z)));
+float nearby=smoothstep(20.0,80.0,distance(Pixel,Cam));
+return shape*edge*nearby*(snow>0.5?0.9:0.38);)")));
+		UMaterialEditorOnlyData* Data = Material->GetEditorOnlyData();
+		Data->BaseColor.Connect(0, Colour);
+		Data->Opacity.Connect(0, Opacity);
+		Data->WorldPositionOffset.Connect(0, Offset);
+		Data->Roughness.Constant = 0.3f;
+		Data->Roughness.UseConstant = true;
+		Material->PostEditChange();
+		FAssetRegistryModule::AssetCreated(Material);
+		Package->MarkPackageDirty();
+		Created.Add(Package);
+		return Material;
+	}
+
+	UStaticMesh* PrecipitationMesh(UMaterial* Material, TArray<UPackage*>& Created)
+	{
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation");
+		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			return Existing;
+		}
+		FMeshDescription Description;
+		FStaticMeshAttributes Attributes(Description);
+		Attributes.Register();
+		auto Positions = Attributes.GetVertexPositions();
+		auto Normals = Attributes.GetVertexInstanceNormals();
+		auto UVs = Attributes.GetVertexInstanceUVs();
+		UVs.SetNumChannels(3);
+		const FPolygonGroupID Group = Description.CreatePolygonGroup();
+		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Precipitation");
+		FRandomStream Random(20261222);
+		for (int32 Index = 0; Index < PrecipitationCount; ++Index)
+		{
+			// Half are rain and half snow; the second seed's upper half marks snow, and its fraction is the
+			// rank at which this one appears as the fall gets heavier.
+			const FVector2f SeedA(Random.FRand(), Random.FRand());
+			const FVector2f SeedB(Random.FRand(), (Index % 2 ? 0.5f : 0.0f) + Random.FRand() * 0.499f);
+			const FVector3f Centre = (FVector3f(SeedA.X, SeedA.Y, SeedB.X) - FVector3f(0.5f)) * PrecipitationBoxCm;
+			FVertexInstanceID Corners[4];
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const FVector2f At(float(Corner & 1), float(Corner >> 1));
+				const FVertexID Vertex = Description.CreateVertex();
+				Positions[Vertex] = Centre + FVector3f(At.X - 0.5f, 0, At.Y - 0.5f);
+				Corners[Corner] = Description.CreateVertexInstance(Vertex);
+				Normals[Corners[Corner]] = FVector3f(0, 0, 1);
+				UVs.Set(Corners[Corner], 0, At);
+				UVs.Set(Corners[Corner], 1, SeedA);
+				UVs.Set(Corners[Corner], 2, SeedB);
+			}
+			Description.CreatePolygon(Group, {Corners[0], Corners[1], Corners[3]});
+			Description.CreatePolygon(Group, {Corners[0], Corners[3], Corners[2]});
+		}
+		UPackage* Package = CreatePackage(Path);
+		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation"), RF_Public | RF_Standalone);
+		Mesh->GetStaticMaterials().Add(FStaticMaterial(Material, TEXT("Precipitation")));
+		Mesh->GetNaniteSettings().bEnabled = false;
+		Mesh->SetNumSourceModels(1);
+		FMeshBuildSettings& Settings = Mesh->GetSourceModel(0).BuildSettings;
+		Settings.bRecomputeNormals = false;
+		Settings.bRecomputeTangents = false;
+		Settings.bRemoveDegenerates = false;
+		Settings.bGenerateLightmapUVs = false;
+		Settings.DistanceFieldResolutionScale = 0;
+		UStaticMesh::FBuildMeshDescriptionsParams Params;
+		Params.bFastBuild = false;
+		Params.bBuildSimpleCollision = false;
+		Mesh->BuildFromMeshDescriptions({&Description}, Params);
+		// The quads move to wherever the camera is: never cull them by where they were authored.
+		Mesh->SetPositiveBoundsExtension(FVector(2.0e7));
+		Mesh->SetNegativeBoundsExtension(FVector(2.0e7));
+		Mesh->CalculateExtendedBounds();
+		FStaticMeshCompilingManager::Get().FinishCompilation({Mesh});
+		FAssetRegistryModule::AssetCreated(Mesh);
+		Package->MarkPackageDirty();
+		Created.Add(Package);
+		return Mesh;
+	}
+}
+
+void EnvGenAddPrecipitation(UWorld* World)
+{
+	TArray<UPackage*> Created;
+	UStaticMesh* Mesh = PrecipitationMesh(PrecipitationMaterial(Created), Created);
+	if (Created.Num())
+	{
+		UEditorLoadingAndSavingUtils::SavePackages(Created, false);
+	}
+	AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>();
+	Actor->SetActorLabel(TEXT("EnvGenPrecipitation"));
+	UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
+	Component->SetMobility(EComponentMobility::Static);
+	Component->SetStaticMesh(Mesh);
+	Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Component->SetCastShadow(false);
+	Component->bAffectDistanceFieldLighting = false;
+	Component->bAffectDynamicIndirectLighting = false;
+	Component->bReceivesDecals = false;
+	Component->SetGenerateOverlapEvents(false);
 }

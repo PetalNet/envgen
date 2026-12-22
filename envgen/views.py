@@ -19,16 +19,17 @@ import numpy as np
 LEVELS = ("high", "low", "eye", "close", "world", "conditions")
 # What the live conditions are checked against: one view through a day, the weather and the year.
 CONDITIONS = (
-    ("dawn", "time=6.2 day=172 cloud=0.2 fog=0.15 rain=0 snow=0"),
-    ("noon-summer", "time=12 day=172 cloud=0.25 fog=0 rain=0 snow=0"),
-    ("dusk", "time=19.4 day=172 cloud=0.4 fog=0 rain=0 snow=0"),
-    ("night", "time=23 day=172 cloud=0.1 fog=0 rain=0 snow=0"),
-    ("overcast", "time=13 day=172 cloud=1 fog=0.1 rain=0 snow=0"),
-    ("rain", "time=14 day=120 cloud=1 fog=0.2 rain=0.8 snow=0"),
-    ("fog", "time=9 day=290 cloud=0.6 fog=0.8 rain=0 snow=0"),
-    ("autumn", "time=14 day=295 cloud=0.2 fog=0 rain=0 snow=0"),
-    ("bare-winter", "time=13 day=40 cloud=0.2 fog=0 rain=0 snow=0"),
-    ("noon-winter", "time=12 day=15 cloud=0.3 fog=0 rain=0 snow=0.6"),
+    ("dawn", "time=6.2 day=172 cloud=0.2 fog=0.15 rain=0 snow=0 snowfall=0"),
+    ("noon-summer", "time=12 day=172 cloud=0.25 fog=0 rain=0 snow=0 snowfall=0"),
+    ("dusk", "time=19.4 day=172 cloud=0.4 fog=0 rain=0 snow=0 snowfall=0"),
+    ("night", "time=23 day=172 cloud=0.1 fog=0 rain=0 snow=0 snowfall=0"),
+    ("overcast", "time=13 day=172 cloud=1 fog=0.1 rain=0 snow=0 snowfall=0"),
+    ("rain", "time=14 day=120 cloud=1 fog=0.2 rain=0.8 snow=0 snowfall=0"),
+    ("fog", "time=9 day=290 cloud=0.6 fog=0.8 rain=0 snow=0 snowfall=0"),
+    ("autumn", "time=14 day=295 cloud=0.2 fog=0 rain=0 snow=0 snowfall=0"),
+    ("bare-winter", "time=13 day=40 cloud=0.2 fog=0 rain=0 snow=0 snowfall=0"),
+    ("noon-winter", "time=12 day=15 cloud=0.3 fog=0 rain=0 snow=0.6 snowfall=0"),
+    ("snowing", "time=11 day=20 cloud=1 fog=0.25 rain=0 snow=0.5 snowfall=0.8"),
 )
 # The cloud layer starts at 1.8 km (0.7 km in rain); a camera above it sees cloud, not the map.
 OVERVIEW_CEILING_M = 1500.0
