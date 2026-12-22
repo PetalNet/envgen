@@ -77,7 +77,7 @@ def test_world_places_each_tile_from_one_origin(tmp_path):
     plan = world.layout(39.5, -98.35, 2016)
     order = world.nearest_first(plan)
     built = [order[0] | {"build": str(_tile(tmp_path / "a", 300.0))}, order[1] | {"build": str(_tile(tmp_path / "b", 310.0))}]
-    made = world.write_world(plan, built, "plains", tmp_path / "world.json")
+    made = world.write_world(plan, built, "plains", tmp_path / "world.json", surround=False)
     assert made == json.loads((tmp_path / "world.json").read_text())
     first, second = made["tiles"]
     assert first["offset_cm"][2] == 0 and second["offset_cm"][2] == pytest.approx(1000.0)
