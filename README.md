@@ -37,6 +37,9 @@ from the middle outwards: a 4 km map is 16 tiles, a 10 km one is 100. Each tile 
 `Content/EnvGen/Tiles/<id>`; the map you open holds the sky, the records, one far stand-in per tile and an
 `EnvGenTiles` actor that loads the full tile around every viewer and lets it go again behind them. Viewers are the
 players' cameras, plus any actor passed to `AddViewer` (a vehicle, a robot, a camera nobody is looking through).
+A tile's far stand-in is its own aerial photograph, vehicles removed, on a coarse copy of its terrain with the tree
+canopy raised; it carries collision and hides while the tile is loaded. Beyond the map's edge, out to 4 km, one
+coarse mesh of public elevation and imagery carries the land on to the horizon, so a map never ends at a cliff.
 A tile takes about six minutes, and a run that stops resumes at the next tile. A tile whose sources fail is tried
 again twice, then left as far ground and named at the end; running the command again tries it once more.
 
