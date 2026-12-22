@@ -160,3 +160,18 @@ def test_condition_arrays_are_independently_owned():
         assert np.array_equal(controls.colour, original_colour)
         controls.colour[:] = 3
         assert np.array_equal(controls.physical, original)
+
+
+def test_grass_works_its_way_into_a_wood_and_thins_with_the_shade():
+    cell = 0.5
+    canopy = np.zeros((400, 400), np.float32)
+    canopy[:, 150:] = 18.0  # open ground on the left, a wood on the right
+    shade = turf.woodland(canopy, cell)
+    sward = turf.shade_sward(shade, canopy, cell, seed=1)
+
+    assert shade[:, :140].max() == 0 and sward[:, :140].all()  # the open keeps all its grass
+    edge = sward[:, 152:160].mean()
+    deep = sward[:, 300:].mean()
+    assert edge > 0.7 and edge > deep + 0.3  # the wood's edge is still mostly grass
+    assert 0.15 < deep < 0.45  # the deep shade keeps clumps, not a lawn and not bare litter
+    assert shade[:, 300:].min() == 1.0

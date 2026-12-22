@@ -30,6 +30,11 @@ GROWTH_SETTINGS = {
     "woodland_cover": 0.6,
     "woodland_reach_m": 6.0,
     "woodland_min_m2": 2000.0,
+    # Grass thins from the wood's edge to this share of the floor, in clumps, where cover reaches woodland_deep_cover.
+    "woodland_deep_cover": 0.95,
+    "woodland_deep_sward": 0.3,
+    "woodland_clump_m": 1.5,
+    "woodland_gap_gain": 0.6,
 }
 
 # November campus JPEG proxies, not absolute albedo or measurements of the September build site.
@@ -97,15 +102,38 @@ def placement_support(grass: np.ndarray, cell_m: float) -> np.ndarray:
 
 
 def woodland(canopy: np.ndarray, cell_m: float) -> np.ndarray:
-    """Cells on the floor of a wood: closed canopy all around, over an area no single crown covers."""
+    """How deep in a wood's shade each cell is, 0 to 1: 0 in the open, under a lone crown and at a wood's edge.
+
+    A wood is closed canopy all around, over an area no single crown covers.
+    """
     covered = ndimage.gaussian_filter((canopy > 2).astype(np.float32), GROWTH_SETTINGS["woodland_reach_m"] / cell_m)
     closed = covered > GROWTH_SETTINGS["woodland_cover"]
     patches, count = ndimage.label(closed)
     if not count:
-        return closed
+        return np.zeros(canopy.shape, np.float32)
     sizes = np.bincount(patches.ravel()) * cell_m**2
     sizes[0] = 0
-    return (sizes >= GROWTH_SETTINGS["woodland_min_m2"])[patches]
+    wood = (sizes >= GROWTH_SETTINGS["woodland_min_m2"])[patches]
+    depth = (covered - GROWTH_SETTINGS["woodland_cover"]) / (GROWTH_SETTINGS["woodland_deep_cover"] - GROWTH_SETTINGS["woodland_cover"])
+    return np.where(wood, np.clip(depth, 0, 1), 0).astype(np.float32)
+
+
+def shade_sward(shade: np.ndarray, canopy: np.ndarray, cell_m: float, seed: int) -> np.ndarray:
+    """Where grass still grows in a wood's shade: everywhere at the edge, thinning to clumps in the deep shade.
+
+    Grass works its way in from the open, and holds on best under gaps in the canopy.
+    """
+    rng = np.random.default_rng(seed + 7919)
+    clump = ndimage.gaussian_filter(rng.standard_normal(shade.shape), GROWTH_SETTINGS["woodland_clump_m"] / cell_m)
+    drift = ndimage.gaussian_filter(rng.standard_normal(shade.shape), 4 * GROWTH_SETTINGS["woodland_clump_m"] / cell_m)
+    field = clump / max(float(clump.std()), 1e-6) + drift / max(float(drift.std()), 1e-6)
+    # Rank to a uniform share, so "this share of the floor keeps grass" means what it says.
+    order = np.empty(field.size, np.float32)
+    order[np.argsort(field, axis=None)] = np.linspace(0, 1, field.size, dtype=np.float32)
+    rank = order.reshape(field.shape)
+    gap = 1 - ndimage.gaussian_filter((canopy > 2).astype(np.float32), GROWTH_SETTINGS["woodland_clump_m"] / cell_m)
+    kept = 1 - (1 - GROWTH_SETTINGS["woodland_deep_sward"]) * shade + GROWTH_SETTINGS["woodland_gap_gain"] * gap * shade
+    return (rank < kept) | (shade <= 0)
 
 
 def growth(
@@ -147,10 +175,14 @@ def growth(
     # Fractional engine placement alone still puts full-sized tufts on path-majority cells.
     # Keep every grass-majority cell at its original density; stop support on the path side.
     support = placement_support(grass, cell_m)
-    # The floor of a wood is leaf litter: no sward grows in its shade. Height zero marks it for the ground's finish.
-    wood = woodland(canopy, cell_m)
-    support = support & ~wood
-    height = np.where(wood, 0.0, height)
+    # Grass lives everywhere: it works its way into a wood and thins with the shade, to clumps between leaf litter
+    # in the deep shade. Height zero marks litter for the ground's finish.
+    shade = woodland(canopy, cell_m)
+    sward = shade_sward(shade, canopy, cell_m, seed)
+    support = support & sward
+    height = np.where(sward, height, 0.0)
+    # Shade grass is fine and wispy, not a rank fringe.
+    tall = tall * (1 - 0.7 * shade)
     packed = np.stack([density * support, tall * support, height / 2])
     return packed.astype(np.float32), {
         "settings": GROWTH_SETTINGS,
@@ -158,9 +190,11 @@ def growth(
         "density_p5_p95": np.percentile(density[support], [5, 95]).tolist() if support.any() else [],
         "height_multiplier_p5_p95": np.percentile(height[inside], [5, 95]).tolist() if inside.any() else [],
         "source": "de-shadowed photo detail ratio, surface weights, canopy height and terrain elevation",
-        "woodland_share": float(wood.mean()),
+        "woodland_share": float((shade > 0).mean()),
+        "woodland_sward_share": float(sward[shade > 0].mean()) if (shade > 0).any() else None,
         "priors": [
-            "prior: under closed woodland the ground is leaf litter and grows no sward",
+            "prior: grass thins from a wood's edge to clumps over 30% of the floor in deep shade, more under canopy gaps; "
+            "the rest is leaf litter",
             "prior: relative green/red photo contrast maps to turf height, not a measured mowing height",
             "prior: grass grows taller within 2 m of a surface edge and under canopy higher than 2 m",
             "prior: local hollows favour growth; relief is terrain minus its 6 m low-pass",

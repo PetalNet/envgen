@@ -263,8 +263,10 @@ Limits:
 ### Woodland floor
 
 Where canopy closes over 60 % of the ground within 6 m, across at least 2000 m2, the ground is the floor of a wood:
-no sward is placed, and the ground's finish is leaf litter instead of turf. A single crown over a lawn does not
-qualify. All three numbers are priors in `turf.GROWTH_SETTINGS`.
+grass thins with the shade and the ground between it is leaf litter instead of turf. Grass works its way in from
+the open: the wood's edge is still mostly sward, and where cover reaches 95 % it is down to clumps over about 30 % of
+the floor, more under gaps in the canopy. A single crown over a lawn does not qualify. All the numbers are priors in
+`turf.GROWTH_SETTINGS`.
 
 ### Trees
 
