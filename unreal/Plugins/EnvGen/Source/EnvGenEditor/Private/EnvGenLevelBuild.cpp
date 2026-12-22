@@ -3134,6 +3134,15 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 			Mesh.Instances = NewObject<UInstancedSkinnedMeshComponent>(Actor, *FString::Printf(TEXT("Trees_%s_%d"), *Mesh.Kind.ToString(), Index));
 			Mesh.Instances->SetupAttachment(Root);
 			Mesh.Instances->SetSkinnedAsset(Mesh.Asset);
+			Mesh.Instances->SetMobility(EComponentMobility::Static);
+			Mesh.Instances->PrimaryComponentTick.bCanEverTick = false;
+			// Provider-free assemblies keep their reference pose at every distance.
+			Mesh.Instances->SetAnimationMinScreenSize(1e10f);
+			Mesh.Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Mesh.Instances->SetRenderCustomDepth(true);
+			Mesh.Instances->SetCustomDepthStencilValue(Stencil);
+			Actor->AddInstanceComponent(Mesh.Instances);
+			Mesh.Instances->RegisterComponent();
 			if (Mesh.Kind == FName(TEXT("broadleaf")))
 			{
 				// Broadleaves follow the year; conifers keep their needles.
@@ -3146,15 +3155,6 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 					}
 				}
 			}
-			Mesh.Instances->SetMobility(EComponentMobility::Static);
-			Mesh.Instances->PrimaryComponentTick.bCanEverTick = false;
-			// Provider-free assemblies keep their reference pose at every distance.
-			Mesh.Instances->SetAnimationMinScreenSize(1e10f);
-			Mesh.Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Mesh.Instances->SetRenderCustomDepth(true);
-			Mesh.Instances->SetCustomDepthStencilValue(Stencil);
-			Actor->AddInstanceComponent(Mesh.Instances);
-			Mesh.Instances->RegisterComponent();
 		}
 		// The engine's cylinder is 100 cm across and 100 cm tall, centred on its origin.
 		UInstancedStaticMeshComponent* Solid = NewObject<UInstancedStaticMeshComponent>(Actor, TEXT("TreeCollision"));

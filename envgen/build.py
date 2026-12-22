@@ -2176,6 +2176,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
                         areas, details, detail_photo, tile, lamps=lamps, origins=dressing,
                         sun=(sun["azimuth_deg"] + geo["true_north_from_grid_north_deg"], sun["elevation_deg"])
                         if sun else None))
+            if "invented" in dressing and housing:
+                streetscape_inventory.features.extend(streetscape.home_dressing(
+                    json.loads((out / housing["file"]).read_text())["buildings"], streetscape_inventory.features, tile, site.seed))
             # Shadows obscure albedo even where they do not obscure a boundary or a paint stripe.
             pixels = round(tile.size_m)
             spacing = tile.size_m / pixels
@@ -2205,6 +2208,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
                 architecture.GRANDSTAND_CLAIM_SHARE,
                 dressing,
                 streetscape.DRESSING_VERSION,
+                [streetscape.HOME_DRESSING_VERSION, streetscape.HOME_SHARES, site.seed],
                 sha256_file(out / covering["sunlit"]) if covering else None,
             ),
             build_street,
