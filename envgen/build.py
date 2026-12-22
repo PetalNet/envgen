@@ -1784,6 +1784,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
              site.mask_imagery.license_conflict, imagery_sources.VERSION,
              sources.get("survey_orthophoto")] if site.mask_imagery else None,
             [sources["reflectance"]["sha256"], site.reflectance.date] if reflectance else None,
+            (surface.BARE_NIR_INDEX, surface.BARE_GREEN_INDEX),
             surface.PURE_SHARE,
             surface.PURE_SUNLIT,
             surface.PURE_MIN_PIXELS,
