@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--lon", type=float, help="longitude of the centre, in degrees")
     build_parser.add_argument("--size", default="site", help="side in metres, or a preset: field, site, district, region")
     build_parser.add_argument("--name", help="what to call the environment in the library")
-    build_parser.add_argument("--date", help="YYYY-MM the map should look like when first loaded (default: this month)")
+    build_parser.add_argument("--date", help="YYYY-MM the map should look like when first loaded (default: the season of the aerial photo)")
     build_parser.add_argument("--seed", type=int, default=1, help="seed for everything invented (default 1)")
     build_parser.add_argument("--layers", default="buildings,reflectance,roads", help="optional layers, comma separated")
     build_parser.add_argument("--home", type=Path, help="work, cache and library root (default: ENVGEN_HOME or ~/envgen)")
@@ -108,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             pipeline.run(
                 name=name, lat=args.lat, lon=args.lon, size_m=size, site=args.site,
-                target_date=args.date or date.today().strftime("%Y-%m"), seed=args.seed,
+                target_date=args.date or (resolve.season_date(args.lat, args.lon) if args.lat is not None
+                                          else date.today().strftime("%Y-%m")), seed=args.seed,
                 layers=frozenset(part for part in args.layers.split(",") if part), home=args.home,
                 library=args.library, engine=args.engine, until=args.until, lot_dressing=args.lot_dressing,
                 distributable=args.distributable, fresh=args.fresh,

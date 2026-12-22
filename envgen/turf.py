@@ -32,7 +32,7 @@ GROWTH_SETTINGS = {
     "woodland_min_m2": 2000.0,
     # Grass thins from the wood's edge to this share of the floor, in clumps, where cover reaches woodland_deep_cover.
     "woodland_deep_cover": 0.95,
-    "woodland_deep_sward": 0.3,
+    "woodland_deep_sward": 0.5,
     "woodland_clump_m": 1.5,
     "woodland_gap_gain": 0.6,
 }
@@ -126,7 +126,10 @@ def shade_sward(shade: np.ndarray, canopy: np.ndarray, cell_m: float, seed: int)
     rng = np.random.default_rng(seed + 7919)
     clump = ndimage.gaussian_filter(rng.standard_normal(shade.shape), GROWTH_SETTINGS["woodland_clump_m"] / cell_m)
     drift = ndimage.gaussian_filter(rng.standard_normal(shade.shape), 4 * GROWTH_SETTINGS["woodland_clump_m"] / cell_m)
-    field = clump / max(float(clump.std()), 1e-6) + drift / max(float(drift.std()), 1e-6)
+    # Ragged at the scale of a tuft, so a clump has no drawn outline.
+    fine = ndimage.gaussian_filter(rng.standard_normal(shade.shape), 0.35 / cell_m)
+    field = (clump / max(float(clump.std()), 1e-6) + drift / max(float(drift.std()), 1e-6)
+             + 0.8 * fine / max(float(fine.std()), 1e-6))
     # Rank to a uniform share, so "this share of the floor keeps grass" means what it says.
     order = np.empty(field.size, np.float32)
     order[np.argsort(field, axis=None)] = np.linspace(0, 1, field.size, dtype=np.float32)
@@ -193,7 +196,7 @@ def growth(
         "woodland_share": float((shade > 0).mean()),
         "woodland_sward_share": float(sward[shade > 0].mean()) if (shade > 0).any() else None,
         "priors": [
-            "prior: grass thins from a wood's edge to clumps over 30% of the floor in deep shade, more under canopy gaps; "
+            "prior: grass thins from a wood's edge to clumps over half of the floor in deep shade, more under canopy gaps; "
             "the rest is leaf litter",
             "prior: relative green/red photo contrast maps to turf height, not a measured mowing height",
             "prior: grass grows taller within 2 m of a surface edge and under canopy higher than 2 m",
