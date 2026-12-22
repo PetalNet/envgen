@@ -42,6 +42,8 @@ namespace
 	const TCHAR* WorldMapPath = TEXT("/Game/EnvGen/Maps/Site");
 	// The stand-in's edge hangs this far down, so no sky shows between it and a loaded neighbour.
 	constexpr double SkirtCm = 3000;
+	// The land around the map meets it this far below its edge, under the tiles' own skirts.
+	constexpr double HoleTuckCm = 400;
 
 	template <typename T>
 	T* NewWorldAsset(const FString& Name, TArray<UPackage*>& Packages)
@@ -94,14 +96,20 @@ namespace
 
 	/** A grid over the tile, north-up as the image is, with a skirt round its edge. */
 	UStaticMesh* MakeFarMesh(const FString& Id, const TArray64<uint8>& Heights, int32 N, double LowM, double HighM, double TileCm,
-		UMaterialInterface* Material, TArray<UPackage*>& Packages)
+		UMaterialInterface* Material, TArray<UPackage*>& Packages, double HoleCm = 0)
 	{
 		const uint16* Samples = reinterpret_cast<const uint16*>(Heights.GetData());
 		const double Step = TileCm / (N - 1), Half = TileCm / 2;
 		const auto Place = [&](int32 Row, int32 Column)
 		{
-			const double Z = (LowM + double(Samples[Row * N + Column]) / 65535.0 * (HighM - LowM)) * 100.0;
-			return FVector3f(float(Half - Row * Step), float(-Half + Column * Step), float(Z));
+			const double X = Half - Row * Step, Y = -Half + Column * Step;
+			double Z = (LowM + double(Samples[Row * N + Column]) / 65535.0 * (HighM - LowM)) * 100.0;
+			// Round a hole (the map itself, inside the land around it) the mesh tucks under what fills it.
+			if (HoleCm > 0 && FMath::Abs(X) <= HoleCm / 2 + 1 && FMath::Abs(Y) <= HoleCm / 2 + 1)
+			{
+				Z -= HoleTuckCm;
+			}
+			return FVector3f(float(X), float(Y), float(Z));
 		};
 		FMeshDescription Description;
 		FStaticMeshAttributes Attributes(Description);
@@ -134,6 +142,11 @@ namespace
 			{
 				const FVertexInstanceID A = Corner[Row * N + Column], B = Corner[Row * N + Column + 1];
 				const FVertexInstanceID D = Corner[(Row + 1) * N + Column], E = Corner[(Row + 1) * N + Column + 1];
+				const double MidX = Half - (Row + 0.5) * Step, MidY = -Half + (Column + 0.5) * Step;
+				if (HoleCm > 0 && FMath::Abs(MidX) < HoleCm / 2 && FMath::Abs(MidY) < HoleCm / 2)
+				{
+					continue;
+				}
 				Description.CreatePolygon(Group, {A, D, B});
 				Description.CreatePolygon(Group, {B, D, E});
 			}
@@ -155,7 +168,7 @@ namespace
 			Description.CreatePolygon(Group, {A, LowA, B});
 			Description.CreatePolygon(Group, {B, LowA, LowB});
 		};
-		for (int32 Index = 0; Index + 1 < N; ++Index)
+		for (int32 Index = 0; Index + 1 < N && HoleCm <= 0; ++Index)
 		{
 			Edge(0, Index, 0, Index + 1);
 			Edge(N - 1, Index, N - 1, Index + 1);
@@ -331,6 +344,46 @@ bool BuildEnvGenWorld(const FString& WorldManifestPath, FString& Error)
 		Added.Level = TSoftObjectPtr<UWorld>(FSoftObjectPath(Level + TEXT(".") + FPackageName::GetShortName(Level)));
 		Added.OffsetCm = Where;
 		Added.Proxy = Proxy;
+	}
+
+	const TSharedPtr<FJsonObject>* Around = nullptr;
+	if (Root->TryGetObjectField(TEXT("surround"), Around))
+	{
+		FString HeightFile, ColourFile;
+		double Vertices = 0, LowM = 0, HighM = 0, SizeM = 0, HoleM = 0;
+		TArray64<uint8> Heights, Colour;
+		int32 Width = 0, Height = 0, ColourWidth = 0, ColourHeight = 0;
+		if (!(*Around)->TryGetStringField(TEXT("height"), HeightFile) || !(*Around)->TryGetStringField(TEXT("colour"), ColourFile)
+			|| !(*Around)->TryGetNumberField(TEXT("vertices"), Vertices) || !(*Around)->TryGetNumberField(TEXT("low_m"), LowM)
+			|| !(*Around)->TryGetNumberField(TEXT("high_m"), HighM) || !(*Around)->TryGetNumberField(TEXT("size_m"), SizeM)
+			|| !(*Around)->TryGetNumberField(TEXT("hole_m"), HoleM)
+			|| !Decode(HeightFile, ERGBFormat::Gray, 16, Heights, Width, Height) || Width != int32(Vertices) || Height != Width
+			|| !Decode(ColourFile, ERGBFormat::BGRA, 8, Colour, ColourWidth, ColourHeight))
+		{
+			Error = TEXT("invalid surround in the world manifest");
+			return false;
+		}
+		UTexture2D* Texture = NewWorldAsset<UTexture2D>(TEXT("T_Surround"), Packages);
+		Texture->Source.Init(ColourWidth, ColourHeight, 1, 1, TSF_BGRA8, Colour.GetData());
+		Texture->SRGB = true;
+		Texture->LODGroup = TEXTUREGROUP_World;
+		Texture->AddressX = TA_Clamp;
+		Texture->AddressY = TA_Clamp;
+		Texture->PostEditChange();
+		UMaterialInstanceConstant* Instance = NewWorldAsset<UMaterialInstanceConstant>(TEXT("MI_Surround"), Packages);
+		Instance->SetParentEditorOnly(FarMaterial);
+		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Colour")), Texture);
+		Instance->PostEditChange();
+		UStaticMesh* Mesh = MakeFarMesh(TEXT("Surround"), Heights, int32(Vertices), LowM, HighM, SizeM * 100.0, Instance, Packages, HoleM * 100.0);
+		AStaticMeshActor* Land = World->SpawnActor<AStaticMeshActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+		Land->SetActorLabel(TEXT("EnvGenSurround"));
+		UStaticMeshComponent* Component = Land->GetStaticMeshComponent();
+		Component->SetMobility(EComponentMobility::Static);
+		Component->SetStaticMesh(Mesh);
+		Component->SetCollisionProfileName(TEXT("NoCollision"));
+		Component->SetCanEverAffectNavigation(false);
+		Component->SetCastShadow(false);
+		Component->bAffectDistanceFieldLighting = false;
 	}
 
 	// The first tile listed is the one nearest the middle; its own centre is on its ground.
