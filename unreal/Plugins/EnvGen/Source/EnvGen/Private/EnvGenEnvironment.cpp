@@ -38,8 +38,8 @@ namespace
 	constexpr double LowestBeamDeg = 1.5;
 	// A bright moon, and how far under a meter reading night is exposed.
 	constexpr double MoonLux = 0.25;
-	constexpr double NightUnderStops = 2.0;
-	constexpr double ShadeStops = 1.3;
+	constexpr double NightUnderStops = 4.5;
+	constexpr double ShadeStops = 0.7;
 
 	double AirMass(double ElevationDeg)
 	{

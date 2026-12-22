@@ -164,12 +164,12 @@ def claim_bleachers(features: list[dict], buildings: Sequence[dict]) -> tuple[li
 
 # Finish families for buildings that are not homes: (share of 256, facade kit, linear albedos). Hand-set priors.
 COMMERCIAL_FINISHES = (
-    (80, "brick", ([0.27, 0.115, 0.065], [0.20, 0.105, 0.08], [0.42, 0.32, 0.20], [0.16, 0.12, 0.10])),
+    (80, "brick", ([0.21, 0.10, 0.065], [0.20, 0.105, 0.08], [0.42, 0.32, 0.20], [0.16, 0.12, 0.10])),
     (90, "concrete", ([0.50, 0.45, 0.36], [0.48, 0.48, 0.46], [0.62, 0.60, 0.55], [0.36, 0.35, 0.33])),
     (86, "siding", ([0.55, 0.56, 0.56], [0.45, 0.40, 0.32], [0.28, 0.33, 0.38], [0.40, 0.42, 0.40])),
 )
 INSTITUTION_FINISHES = (
-    (170, "brick", ([0.27, 0.115, 0.065], [0.20, 0.105, 0.08], [0.42, 0.32, 0.20])),
+    (170, "brick", ([0.21, 0.10, 0.065], [0.20, 0.105, 0.08], [0.42, 0.32, 0.20])),
     (86, "concrete", ([0.50, 0.47, 0.40], [0.44, 0.43, 0.40])),
 )
 
@@ -213,7 +213,7 @@ def describe(record: dict, tags: dict, opposite_stand: tuple[float, float] | Non
         role = "institution" if record["area_m2"] >= INSTITUTION_MIN_M2 else "commercial"
     facade = "siding" if role == "residential" else "concrete" if role in {"utility", "grandstand"} else "brick"
     # Linear reflectance, not sRGB; no ortho sees these vertical surfaces.
-    colour = {"brick": [0.27, 0.115, 0.065], "siding": [0.48, 0.43, 0.34], "concrete": [0.40, 0.39, 0.35]}[facade]
+    colour = {"brick": [0.21, 0.10, 0.065], "siding": [0.48, 0.43, 0.34], "concrete": [0.40, 0.39, 0.35]}[facade]
     if role == "residential" and record.get("id") is not None:
         # Conditional on the three common finishes represented by the existing brick/siding kit.
         # National ResStock stock saturations: light vinyl 24%, medium/dark wood 21%, medium/dark brick 19%.
@@ -225,7 +225,7 @@ def describe(record: dict, tags: dict, opposite_stand: tuple[float, float] | Non
             colour = [[0.23, 0.17, 0.12], [0.23, 0.28, 0.22], [0.18, 0.23, 0.26]][seed[1] % 3]
         else:
             facade = "brick"
-            colour = [[0.27, 0.115, 0.065], [0.20, 0.105, 0.08], [0.29, 0.17, 0.10]][seed[1] % 3]
+            colour = [[0.21, 0.10, 0.065], [0.20, 0.105, 0.08], [0.29, 0.17, 0.10]][seed[1] % 3]
     elif role in {"commercial", "institution"} and record.get("id") is not None:
         # A street of shops and offices is not one brick: block and render, metal panel, and brick in several clays.
         seed = hashlib.sha256(str(record["id"]).encode()).digest()

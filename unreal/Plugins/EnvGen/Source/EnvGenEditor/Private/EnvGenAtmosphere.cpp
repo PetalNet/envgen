@@ -108,7 +108,7 @@ bool AddEnvGenAtmosphere(UWorld* World, const FEnvGenLighting& Lighting, TArray<
 	Settings.bOverride_AutoExposureMinBrightness = true;
 	Settings.bOverride_AutoExposureMaxBrightness = true;
 	// A camera opens up in shade: under trees or indoors the exposure may fall this far below the open-ground value.
-	Settings.AutoExposureMinBrightness = float(Lighting.ExposureEv100 - 1.3);
+	Settings.AutoExposureMinBrightness = float(Lighting.ExposureEv100 - 0.7);
 	Settings.AutoExposureMaxBrightness = float(Lighting.ExposureEv100);
 	Settings.bOverride_AutoExposureBias = true;
 	Settings.AutoExposureBias = 1.0f;
