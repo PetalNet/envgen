@@ -139,5 +139,4 @@ private:
 	FDateTime ConditionsFileStamp;
 	float SinceFileCheck = 0;
 	/** The sun's strength above the atmosphere as the level build set it; cloud and night scale from this. */
-	float ClearSunIntensity = -1;
 };

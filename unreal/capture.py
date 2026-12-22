@@ -34,6 +34,10 @@ def not_ground():
 camera = actors.spawn_actor_from_class(unreal.CameraActor, unreal.Vector(0, 0, 10000))
 lens = camera.get_component_by_class(unreal.CameraComponent)
 lens.set_editor_property("constrain_aspect_ratio", False)
+# An unattended editor draws its viewport only when something invalidates it, and light, sky capture and
+# exposure all converge over drawn frames; so the viewport is made to draw continuously while views settle.
+level_editor = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+level_editor.editor_set_viewport_realtime(True)
 state = {"ready": time.monotonic() + FIRST_S, "index": 0, "task": None, "posed": False}
 
 
@@ -87,6 +91,7 @@ def tick(_delta):
     try:
         now = time.monotonic()
         if now < state["ready"]:
+            level_editor.editor_invalidate_viewports()
             return
         if state["index"] == len(plan["views"]):
             finish()

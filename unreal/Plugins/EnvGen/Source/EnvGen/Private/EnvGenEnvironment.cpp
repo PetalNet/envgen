@@ -33,9 +33,12 @@ namespace
 	constexpr double LensAttenuation = 1.2;
 	// Below this the sun's own light is faded out; the sky keeps lighting the scene through twilight.
 	constexpr double SunFadeStartDeg = 2.0;
-	constexpr double SunFadeEndDeg = -4.0;
-	// The darkest exposure asked of the camera: a moonless clear night would be far lower and show nothing.
-	constexpr double NightEv100 = -1.0;
+	constexpr double SunFadeEndDeg = -6.0;
+	// The beam never comes from lower than this: below it the engine's atmosphere lets almost nothing through.
+	constexpr double LowestBeamDeg = 1.5;
+	// A bright moon, and how far under a meter reading night is exposed.
+	constexpr double MoonLux = 0.25;
+	constexpr double NightUnderStops = 2.0;
 
 	double AirMass(double ElevationDeg)
 	{
@@ -127,31 +130,38 @@ void AEnvGenEnvironment::Apply()
 	SunPosition(Elevation, Azimuth);
 	const float Cloud = FMath::Clamp(FMath::Max(Conditions.CloudCover, Conditions.Rain > 0 ? 0.6f + 0.4f * Conditions.Rain : 0.0f), 0.0f, 1.0f);
 	const float Murk = FMath::Clamp(FMath::Max(Conditions.Fog, 0.35f * Conditions.Rain), 0.0f, 1.0f);
-	// How much of the direct beam reaches the ground: gone below the horizon, and mostly gone under overcast.
+	// The sun's own light fades out through civil twilight; below that the same light is the moon.
 	const double Up = FMath::Clamp((Elevation - SunFadeEndDeg) / (SunFadeStartDeg - SunFadeEndDeg), 0.0, 1.0);
-	// Fair-weather cloud is the build's own sky, so it changes nothing; cover beyond it dims the beam.
+	const double Moon = FMath::Clamp((SunFadeEndDeg - Elevation) / 2.0, 0.0, 1.0);
+	// Fair-weather cloud is the build's own sky, so it changes nothing. A full deck scatters most of the beam
+	// into the sky's light, which the cloud layer itself does; the beam keeps the quarter that still has a direction.
 	const double Overcast = FMath::Clamp((Cloud - 0.25) / 0.75, 0.0, 1.0);
-	const double Through = 1.0 - 0.85 * FMath::Pow(Overcast, 1.5);
+	const double Through = FMath::Lerp(1.0, 0.25, FMath::Pow(Overcast, 1.5));
+	// Lux on a surface facing the light, and on level ground, as the camera's exposure is set for.
+	const double BeamLux = SunLux(FMath::Max(Elevation, LowestBeamDeg)) * Up * Up * Through + MoonLux * Moon * Through;
+	const double SkyLux = SunLux(FMath::Max(Elevation, 5.0)) * SkyShareOfSun
+		* FMath::Max(FMath::Sin(FMath::DegreesToRadians(FMath::Max(Elevation, 0.0))), 0.08)
+		* (Elevation < 0 ? FMath::Pow(2.0, Elevation * 1.1) : 1.0) * FMath::Lerp(1.0, 0.7, Overcast);
+	const double BeamHeightDeg = Moon > 0 ? FMath::Clamp(-Elevation, 15.0, 60.0) : FMath::Max(Elevation, LowestBeamDeg);
+	// What a meter reads: level ground under a high sun, and the surfaces that face a low one.
+	const double GroundLux = BeamLux * FMath::Max(FMath::Sin(FMath::DegreesToRadians(BeamHeightDeg)), 0.4) + SkyLux + MoonLux * 0.1 * Moon;
 
 	ADirectionalLight* Sun = FirstActor<ADirectionalLight>(World);
 	ASkyAtmosphere* Atmosphere = FirstActor<ASkyAtmosphere>(World);
 	if (Sun)
 	{
 		UDirectionalLightComponent* Beam = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
-		// +X is grid north, +Y east; light travels away from the sun.
-		const double GridAzimuth = Azimuth + TrueNorthFromGridNorthDeg;
-		Sun->SetActorRotation(FRotator(-FMath::Max(Elevation, SunFadeEndDeg), GridAzimuth + 180.0, 0));
-		if (ClearSunIntensity < 0)
-		{
-			ClearSunIntensity = Beam->Intensity;
-		}
-		if (Atmosphere && Elevation > 0.5)
-		{
-			// The atmosphere dims the beam along its path; the light is given the strength above it.
-			ClearSunIntensity = Atmosphere->GetComponent()->GetAtmosphericLightToMatchIlluminanceOnGround(-Beam->GetForwardVector(), float(SunLux(Elevation)));
-		}
-		Beam->SetIntensity(float(ClearSunIntensity * Up * Through));
-		Beam->SetCastShadows(Up * Through > 0.02);
+		// +X is grid north, +Y east; light travels away from its source. The moon stands opposite the sun.
+		const double GridAzimuth = Azimuth + TrueNorthFromGridNorthDeg + (Moon > 0 ? 180.0 : 0.0);
+		Sun->SetActorRotation(FRotator(-BeamHeightDeg, GridAzimuth + 180.0, 0));
+		// The atmosphere dims the beam along its path; the light is given the strength above it that leaves
+		// the wanted lux at the ground.
+		const double Outer = Atmosphere
+			? Atmosphere->GetComponent()->GetAtmosphericLightToMatchIlluminanceOnGround(-Beam->GetForwardVector(), float(BeamLux))
+			: BeamLux;
+		Beam->SetIntensity(float(FMath::Max(Outer, 0.0)));
+		Beam->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor::White, FLinearColor(0.62f, 0.74f, 1.0f), float(Moon)));
+		Beam->SetCastShadows(BeamLux > 0.01 && Overcast < 0.85);
 	}
 
 	if (AVolumetricCloud* Clouds = FirstActor<AVolumetricCloud>(World))
@@ -167,7 +177,8 @@ void AEnvGenEnvironment::Apply()
 			if (CloudMaterial)
 			{
 				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), Cloud);
-				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), FMath::Lerp(0.25f, 0.9f, Cloud));
+				// A deck thick enough to hide the sky, thin enough that its underside stays light.
+				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), FMath::Lerp(0.3f, 0.45f, Cloud));
 			}
 			// Rain cloud sits lower and is deeper than fair-weather cloud.
 			Volume->SetLayerBottomAltitude(FMath::Lerp(1.8f, 0.7f, Conditions.Rain));
@@ -179,21 +190,22 @@ void AEnvGenEnvironment::Apply()
 	{
 		UExponentialHeightFogComponent* Haze = FogActor->GetComponent();
 		// Visibility falls from tens of kilometres on a clear day to about a hundred metres in dense fog.
-		Haze->SetFogDensity(FMath::Lerp(0.0002f, 0.12f, FMath::Pow(Murk, 2.2f)));
+		Haze->SetFogDensity(FMath::Lerp(0.0002f, 0.035f, FMath::Pow(Murk, 2.0f)));
 		Haze->SetStartDistance(FMath::Lerp(15000.0f, 0.0f, FMath::Min(1.0f, Murk * 3)));
 		Haze->SetFogMaxOpacity(FMath::Lerp(0.35f, 1.0f, FMath::Min(1.0f, Murk * 2)));
-		Haze->SetFogHeightFalloff(FMath::Lerp(0.2f, 0.05f, Murk));
+		Haze->SetFogHeightFalloff(FMath::Lerp(0.2f, 0.03f, Murk));
+		// Clear air takes its colour from the atmosphere. Fog and rain are water, which scatters the light that
+		// reaches it: nearly white, as bright as a white card in the same light.
+		const float Lit = float(GroundLux / UE_DOUBLE_PI * 0.85 * FMath::Min(1.0f, Murk * 4));
+		Haze->SetFogInscatteringColor(FLinearColor(0.92f * Lit, 0.96f * Lit, 1.0f * Lit));
 	}
 
 	if (bExposureFollowsLight)
 	{
 		if (APostProcessVolume* Post = FirstActor<APostProcessVolume>(World))
 		{
-			const double Sine = FMath::Sin(FMath::DegreesToRadians(FMath::Max(Elevation, 0.0)));
-			// Sun and sky on the ground by day; the sky alone carries on through twilight, falling about a stop a degree.
-			const double Day = SunLux(Elevation) * Sine * Up * Through + SunLux(FMath::Max(Elevation, 5.0)) * SkyShareOfSun * FMath::Max(Sine, 0.08) * (1.0 - 0.5 * Overcast);
-			const double Twilight = Elevation < 0 ? FMath::Pow(2.0, Elevation * 1.1) : 1.0;
-			const double Ev = FMath::Max(NightEv100, FMath::Log2(FMath::Max(Day * Twilight, 1e-3) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv);
+			// A camera at night is left under what a meter would ask for, so night looks like night.
+			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Moon;
 			Post->Settings.bOverride_AutoExposureMinBrightness = true;
 			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
 			Post->Settings.AutoExposureMinBrightness = float(Ev);

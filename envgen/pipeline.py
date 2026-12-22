@@ -67,6 +67,23 @@ def _powershell(script: Path, *arguments: str, log: Path) -> None:
         raise PipelineError(f"{script.name} failed (exit {finished.returncode}); see {log}\n" + "\n".join(tail))
 
 
+def build_data_for(site_path: Path, out: Path, cache: Path, say=print, **options) -> dict:
+    """The data stage. A measurement that turns out not to fit this ground is left out and the build repeated:
+    seasonal reflectance, for one, needs open sunlit ground, and a tile of closed forest has none."""
+    from .build import build as build_data
+
+    try:
+        return build_data(site_path, out, cache, **options)
+    except SiteError as error:
+        site = json.loads(site_path.read_text())
+        if "sources.reflectance" not in str(error) or "reflectance" not in site.get("sources", {}):
+            raise
+        say(f"  reflectance left out: {str(error).split(': ', 1)[-1]}")
+        del site["sources"]["reflectance"]
+        site_path.write_text(json.dumps(site, indent="\t") + "\n")
+        return build_data(site_path, out, cache, **options)
+
+
 class Run:
     """One environment's work directory and what has been done in it."""
 
@@ -147,11 +164,10 @@ def run(
         return job.state
 
     # data
-    from .build import build as build_data
-
     started = time.time()
     say(f"[data] building rasters and the plan for {name}")
-    manifest = build_data(site_path, job.build_json.parent, cache, internal_build=not distributable, lot_dressing=lot_dressing)
+    manifest = build_data_for(site_path, job.build_json.parent, cache, say, internal_build=not distributable,
+                              lot_dressing=lot_dressing)
     restricted = bool(manifest.get("internal_only"))
     data_key = {"manifest": _digest(job.build_json)}
     if not job.done("data", data_key):
@@ -221,7 +237,6 @@ def run_world(
     from pyproj import Transformer
 
     from . import world as worlds
-    from .build import build as build_data
 
     job = Run(name, home, library, say)
     if fresh:
@@ -265,8 +280,8 @@ def run_world(
                 save()
             if until != "resolve":
                 say(f"[tile {number}/{len(order)} {tile['id']}] rasters and plan")
-                manifest = build_data(site_dir / "site.json", build_dir, cache, internal_build=not distributable,
-                                      lot_dressing=lot_dressing)
+                manifest = build_data_for(site_dir / "site.json", build_dir, cache, say,
+                                          internal_build=not distributable, lot_dressing=lot_dressing)
                 data_key = _digest(build_dir / "build.json")
                 level_key = {"data": data_key, "engine": engine_root.name if engine_root else None, "plugin": plugin}
                 if engine_root and record.get("level") != level_key:
