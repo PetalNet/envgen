@@ -2588,7 +2588,7 @@ float2 p=Here.xy/230.0; float2 i=floor(p), f=frac(p); f=f*f*(3-2*f);
 float n=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y);
 #undef H
 float luma=dot(Pattern,float3(0.3,0.6,0.1));
-float3 leaf=lerp(float3(0.070,0.050,0.032),float3(0.105,0.078,0.046),n)*clamp(1+(luma-1)*2.2,0.35,1.6);
+float3 leaf=lerp(float3(0.060,0.050,0.038),float3(0.090,0.074,0.054),n)*clamp(1+(luma-1)*2.2,0.35,1.6);
 return lerp(Lawn,leaf,wood);)");
 					SurfaceAlbedo = Litter;
 				}
