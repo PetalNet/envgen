@@ -265,17 +265,17 @@ namespace
 {
 	// The air round the viewer that holds precipitation, and how many streaks and flakes share it.
 	const FVector3f PrecipitationBoxCm(3000, 3000, 2400);
-	const int32 PrecipitationCount = 12000;
+	const int32 PrecipitationCount = 70000;
 
 	UMaterial* PrecipitationMaterial(TArray<UPackage*>& Created)
 	{
-		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation");
-		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation2");
+		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation2")), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			return Existing;
 		}
 		UPackage* Package = CreatePackage(Path);
-		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation"), RF_Public | RF_Standalone);
+		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation2"), RF_Public | RF_Standalone);
 		Material->BlendMode = BLEND_Translucent;
 		Material->TwoSided = true;
 		Material->TranslucencyLightingMode = TLM_VolumetricNonDirectional;
@@ -335,7 +335,7 @@ float3 centre=Cam+rel*Box;
 float3 toCam=normalize(Cam-centre);
 float3 along=snow>0.5?float3(0,0,1):normalize(vel);
 float3 across=normalize(cross(along,toCam)+1e-5);
-float2 size=snow>0.5?float2(1.4,1.4)*(0.7+0.6*rnd):float2(0.45,38.0);
+float2 size=snow>0.5?float2(2.0,2.0)*(0.6+0.8*rnd):float2(0.7,42.0);
 float3 at=centre+(across*(Corner.x-0.5)*size.x+along*(Corner.y-0.5)*size.y)*alive;
 return at-Here;)")));
 		UMaterialExpressionCustom* Colour = Custom(800, CMOT_Float3, {{TEXT("SeedB"), SeedB}},
@@ -348,7 +348,7 @@ float shape=snow>0.5?saturate(1.0-dot(c,c)):saturate(1.0-c.x)*saturate(1.0-c.y*c
 float3 away=abs(Pixel-Cam)/(Box*0.5);
 float edge=1.0-smoothstep(0.7,1.0,max(away.x,max(away.y,away.z)));
 float nearby=smoothstep(20.0,80.0,distance(Pixel,Cam));
-return shape*edge*nearby*(snow>0.5?0.9:0.38);)")));
+return shape*edge*nearby*(snow>0.5?0.95:0.5);)")));
 		UMaterialEditorOnlyData* Data = Material->GetEditorOnlyData();
 		Data->BaseColor.Connect(0, Colour);
 		Data->Opacity.Connect(0, Opacity);
@@ -364,8 +364,8 @@ return shape*edge*nearby*(snow>0.5?0.9:0.38);)")));
 
 	UStaticMesh* PrecipitationMesh(UMaterial* Material, TArray<UPackage*>& Created)
 	{
-		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation");
-		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation22");
+		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation22")), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			return Existing;
 		}
@@ -402,7 +402,7 @@ return shape*edge*nearby*(snow>0.5?0.9:0.38);)")));
 			Description.CreatePolygon(Group, {Corners[0], Corners[3], Corners[2]});
 		}
 		UPackage* Package = CreatePackage(Path);
-		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation"), RF_Public | RF_Standalone);
+		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation22"), RF_Public | RF_Standalone);
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(Material, TEXT("Precipitation")));
 		Mesh->GetNaniteSettings().bEnabled = false;
 		Mesh->SetNumSourceModels(1);
