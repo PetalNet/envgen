@@ -28,6 +28,8 @@ CONDITIONS = (
     ("fog", "time=9 day=290 cloud=0.6 fog=0.8 rain=0 snow=0"),
     ("noon-winter", "time=12 day=15 cloud=0.3 fog=0 rain=0 snow=0.6"),
 )
+# The cloud layer starts at 1.8 km (0.7 km in rain); a camera above it sees cloud, not the map.
+OVERVIEW_CEILING_M = 1500.0
 EYE_M = 1.7
 CLOSE_M = 0.35
 
@@ -130,7 +132,10 @@ def write_world_plan(world: dict, centre_manifest: dict, centre_build: Path, tar
     for view in plan(centre_manifest, centre_build):
         views.append(view | {"east_m": view["east_m"] + east_m, "north_m": view["north_m"] + north_m})
     side = world["tile"]["world_size_m"]
-    whole = [_view("world-overview", "world", 0, 0, side * 0.8, 0, -89.9, 70)]
+    # From under the cloud base, with as wide a lens as it takes to see the edges (or as wide as lenses go).
+    height = min(side * 0.8, OVERVIEW_CEILING_M)
+    lens = min(max(70.0, 2 * math.degrees(math.atan(side * 0.56 / height))), 120.0)
+    whole = [_view("world-overview", "world", 0, 0, height, 0, -89.9, lens)]
     for index, bearing in enumerate((45, 135, 225, 315)):
         whole.append(_looking_at(f"world-oblique-{index + 1}", "world", (0, 0), side * 0.55, bearing, 450, -20))
     # A walk outwards from the middle along the ground, to see tiles meet.
