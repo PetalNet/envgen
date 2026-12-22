@@ -30,30 +30,30 @@
 			"size_cm": 251
 		},
 		"soil": {
-			"asset": "park_dirt",
+			"asset": "dirt",
 			"maps": {
 				"base_colour": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/park_dirt/park_dirt_diff_1k.jpg",
-					"md5": "886c84c87cc21d5379675dfa404c9cc9",
-					"bytes": 1146359
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirt/dirt_diff_1k.jpg",
+					"md5": "cb37e24797597b1dd1ae3819fa80f076",
+					"bytes": 730425
 				},
 				"normal": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/park_dirt/park_dirt_nor_gl_1k.jpg",
-					"md5": "ce48b10becd7bd2146771909a076b74d",
-					"bytes": 1138665
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirt/dirt_nor_gl_1k.jpg",
+					"md5": "362610edf09fd31735958eecec823a84",
+					"bytes": 1202783
 				},
 				"roughness": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/park_dirt/park_dirt_rough_1k.jpg",
-					"md5": "200f910b3d556bd7ce887a2648e82c76",
-					"bytes": 765277
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirt/dirt_rough_1k.jpg",
+					"md5": "d936d6760ce0f899b131d30626d52ce9",
+					"bytes": 253549
 				},
 				"height": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/park_dirt/park_dirt_disp_1k.jpg",
-					"md5": "43dedf940f2b605af685d15634d05a77",
-					"bytes": 663056
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirt/dirt_disp_1k.jpg",
+					"md5": "0148df38efe0dfd31995d541d11746a8",
+					"bytes": 418669
 				}
 			},
-			"size_cm": 300
+			"size_cm": 200
 		},
 		"paved": {
 			"asset": "asphalt_06",

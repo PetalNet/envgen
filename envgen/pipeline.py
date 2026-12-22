@@ -199,7 +199,7 @@ def run(
     engine_root = find_engine(engine)
     materials = home / "materials"
     log = job.work / "level.log"
-    level_key = {"data": data_key, "engine": engine_root.name, "plugin": _tree_digest(UNREAL / "Plugins")}
+    level_key = {"data": data_key, "engine": engine_root.name, "plugin": _tree_digest(UNREAL / "Plugins"), "materials": _materials_digest()}
     if not job.done("level", level_key):
         started = time.time()
         say(f"[level] building the level with {engine_root.name} (log: {log})")
@@ -302,7 +302,7 @@ def run_world(
                 manifest = build_data_for(site_dir / "site.json", build_dir, cache, say,
                                           internal_build=not distributable, lot_dressing=lot_dressing)
                 data_key = _digest(build_dir / "build.json")
-                level_key = {"data": data_key, "engine": engine_root.name if engine_root else None, "plugin": plugin}
+                level_key = {"data": data_key, "engine": engine_root.name if engine_root else None, "plugin": plugin, "materials": _materials_digest()}
                 if engine_root and record.get("level") != level_key:
                     say(f"[tile {number}/{len(order)} {tile['id']}] level")
                     if not compiled:
@@ -418,6 +418,11 @@ def _digest(path: Path) -> str:
     import hashlib
 
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _materials_digest() -> str:
+    """Which ground scans the level is built with."""
+    return hashlib.sha256((UNREAL / "materials.json").read_bytes()).hexdigest()[:16]
 
 
 def _tree_digest(root: Path) -> str:
