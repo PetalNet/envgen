@@ -47,6 +47,13 @@ def fit_cutoff(height_m: np.ndarray) -> tuple[float, str]:
     return float(edges[valley] + 0.125), "histogram valley"
 
 
+# Lidar cover within this reach (cells of one metre, as a Gaussian's sigma) below this share is open ground;
+# cover only the second source reports there, over this many cells or more, is a stand it has wrong. Hand-set.
+OPEN_REACH_CELLS = 5.0
+OPEN_COVER_SHARE = 0.15
+OPEN_STAND_CELLS = 2000
+
+
 def combine(lidar_m: np.ndarray | None, second_m: np.ndarray | None) -> tuple[np.ndarray, dict]:
     """Height above ground from both sources, with what each contributed. The lidar wins where it sees cover."""
     primary = lidar_m if lidar_m is not None else second_m
@@ -56,6 +63,15 @@ def combine(lidar_m: np.ndarray | None, second_m: np.ndarray | None) -> tuple[np
         report["covered_fraction"] = float((primary > cutoff).mean())
         return primary.astype(np.float32), report
     in_lidar, in_second = lidar_m > cutoff, second_m > cutoff
+    # The second source is a model from older imagery. It may fill out crowns the lidar saw thinly and add a
+    # tree grown since the survey, but a whole stand where the lidar found open ground all around is overruled.
+    near = ndimage.gaussian_filter(in_lidar.astype(np.float32), OPEN_REACH_CELLS) >= OPEN_COVER_SHARE
+    stands, count = ndimage.label(in_second & ~in_lidar & ~near)
+    sizes = np.bincount(stands.ravel(), minlength=count + 1)
+    sizes[0] = 0
+    overruled = (sizes >= OPEN_STAND_CELLS)[stands]
+    report["canopy_height_overruled_fraction"] = float(overruled.mean())
+    in_second = in_second & ~overruled
     height = np.where(in_second & ~in_lidar, second_m, lidar_m).astype(np.float32)
     either = in_lidar | in_second
     report |= {

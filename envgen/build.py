@@ -1715,6 +1715,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             sources["canopy_height"]["sha256"] if canopy else None,
             site.imagery.date,
             buildings_key,
+            (cover.OPEN_REACH_CELLS, cover.OPEN_COVER_SHARE, cover.OPEN_STAND_CELLS),
         ]
         stages["cover"] = _cached(
             out,
