@@ -56,9 +56,11 @@ Nothing about the time or the weather is fixed when a map is built. Every map ha
 `time` is local solar time in hours and `day` the day of the year; the sun's path comes from the site's latitude,
 and below the horizon the same light becomes the moon. `cloud`, `fog`, `rain` and `snow` run from 0 to 1. Exposure
 follows the light as a camera's would unless `bExposureFollowsLight` is cleared. Until something is set, a map
-shows the light its build fitted to the imagery. Sun, sky, cloud cover, fog and exposure respond today; wet ground,
-falling rain, lying snow and leaf fall are written to a material parameter collection when one is given, and
-nothing in the generated materials reads them yet.
+shows the light its build fitted to the imagery. Sun, sky, cloud cover, fog and exposure respond. Rain darkens and
+glosses every generated surface; snow lies on whatever faces up, in drifts that close as it deepens. Both are read
+from one material parameter collection, `Content/EnvGen/Shared/MPC_Conditions`, which the actor writes and your own
+materials can read too (`Season`, `Wetness`, `Snow`, `WindSpeed`, `WindDirX`, `WindDirY`, `Daylight`). Not yet:
+falling rain and snow in the air, puddles, and leaf fall on the trees.
 
 A build needs Windows, Unreal Engine 5.8 or newer installed from the Epic launcher, Python 3.12 and about 40 GB of
 free disk. Maps are made for the team that builds them: by default a build may use sources whose terms allow internal
@@ -257,6 +259,12 @@ Limits:
 - The criteria in the third bullet (group size, separation, coherence) and the 1 m edge and 3 cell majority are set by hand, and listed as priors in the manifest.
 - A bare-soil class needs soil that sets itself apart from the other ground by this test. Where it is a small share of unvegetated ground spread through the colours of paving, it is not found and stays paved.
 - Imagery from one date: dry turf can look like soil and green turf like a lawn; the split follows the day.
+
+### Woodland floor
+
+Where canopy closes over 60 % of the ground within 6 m, across at least 2000 m2, the ground is the floor of a wood:
+no sward is placed, and the ground's finish is leaf litter instead of turf. A single crown over a lawn does not
+qualify. All three numbers are priors in `turf.GROWTH_SETTINGS`.
 
 ### Trees
 
