@@ -117,7 +117,7 @@ def run(
     if fresh:
         job.state = {"done": {}}
     cache = home / "cache"
-    layers = layers if layers is not None else frozenset({"buildings", "reflectance"})
+    layers = layers if layers is not None else frozenset({"buildings", "reflectance", "roads"})
 
     # resolve
     started = time.time()

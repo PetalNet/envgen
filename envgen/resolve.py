@@ -271,9 +271,32 @@ def fetch_buildings(bounds_ll: tuple[float, float, float, float], target: Path, 
     }
 
 
+def fetch_roads(crs: str, west: float, south: float, side: float, target: Path, get=_get) -> dict | None:
+    """Roads, parking areas and mapped street lamps from OpenStreetMap, as a streetscape inventory for the tile."""
+    from . import roads
+    from .site import Tile
+
+    tile = Tile(west, south, QUAD_M, round(side / QUAD_M))
+    osm = overpass(roads.overpass_query(tile, crs), get)
+    if "runtime error" in osm.get("remark", ""):
+        raise ResolveError(f"Overpass: {osm['remark']}")
+    found, summary = roads.inventory(osm, tile, crs)
+    if not found.get("features"):
+        return None
+    target.write_text(json.dumps(found, separators=(",", ":")) + "\n")
+    return {
+        "kind": "file",
+        "path": target.name,
+        "license": "ODbL 1.0, attribution OpenStreetMap contributors; applicable database share-alike",
+        "date": f"database of {date.today().isoformat()}, not capture date; {len(found['features'])} surfaces",
+        "attribution": "OpenStreetMap contributors",
+        "license_url": "https://www.openstreetmap.org/copyright",
+    }
+
+
 def resolve(
     lat: float, lon: float, size_m: float, name: str, out: Path, *, target_date: str, seed: int = 1,
-    cache: Path | None = None, layers: frozenset[str] = frozenset({"buildings", "reflectance"}), log=print,
+    cache: Path | None = None, layers: frozenset[str] = frozenset({"buildings", "reflectance", "roads"}), log=print,
 ) -> Path:
     """Write `out/site.json` for a square of `size_m` centred on the point, and return its path."""
     if not (24.0 <= lat <= 50.0 and -125.5 <= lon <= -66.0):
@@ -325,6 +348,8 @@ def resolve(
         optional("buildings", lambda: fetch_structures(bounds_ll, out / "buildings.geojson"))
         if "buildings" not in sources:
             optional("buildings", lambda: fetch_buildings(bounds_ll, out / "buildings.geojson"))
+    if "roads" in layers:
+        optional("streetscape", lambda: fetch_roads(crs, east - half, north - half, side, out / "roads.json"))
     site = {
         "schema_version": 1,
         "site_id": name,

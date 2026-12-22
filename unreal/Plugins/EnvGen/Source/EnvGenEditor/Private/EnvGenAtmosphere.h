@@ -12,6 +12,9 @@ struct FEnvGenLighting
 	double ElevationDeg = 0;
 	double SunLux = 0;
 	double ExposureEv100 = 0;
+	/** The target day and the mean solar time the imagery was fitted to: where the live conditions start. */
+	int32 DayOfYear = 172;
+	double SolarTimeHours = 12;
 };
 
 /** Builds the outdoor atmosphere; weather and lens priors are recorded in atmosphere.md. */

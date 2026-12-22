@@ -1,0 +1,335 @@
+#include "EnvGenEnvironment.h"
+
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/VolumetricCloudComponent.h"
+#include "Dom/JsonObject.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/SkyLight.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Kismet/KismetMaterialLibrary.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+namespace
+{
+	// The clear-sky model of the pipeline (envgen/light.py), so a live change matches what a build would have set.
+	constexpr double SolarConstantWm2 = 1353.0;
+	constexpr double ClearSkyTransmittance = 0.7;
+	constexpr double SunLumensPerWatt = 105.0;
+	constexpr double SkyShareOfSun = 0.2;
+	constexpr double LensAttenuation = 1.2;
+	// Below this the sun's own light is faded out; the sky keeps lighting the scene through twilight.
+	constexpr double SunFadeStartDeg = 2.0;
+	constexpr double SunFadeEndDeg = -4.0;
+	// The darkest exposure asked of the camera: a moonless clear night would be far lower and show nothing.
+	constexpr double NightEv100 = -1.0;
+
+	double AirMass(double ElevationDeg)
+	{
+		return 1.0 / (FMath::Sin(FMath::DegreesToRadians(ElevationDeg)) + 0.50572 * FMath::Pow(6.07995 + ElevationDeg, -1.6364));
+	}
+
+	double SunLux(double ElevationDeg)
+	{
+		return SolarConstantWm2 * FMath::Pow(ClearSkyTransmittance, FMath::Pow(AirMass(FMath::Max(ElevationDeg, 0.5)), 0.678)) * SunLumensPerWatt;
+	}
+
+	template <typename T>
+	T* FirstActor(const UWorld* World)
+	{
+		for (TActorIterator<T> It(World); It; ++It)
+		{
+			return *It;
+		}
+		return nullptr;
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs SetCommand(
+		TEXT("envgen.Set"),
+		TEXT("Set live conditions: envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 wind=6 winddir=270"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (AEnvGenEnvironment* Environment = AEnvGenEnvironment::Find(World))
+			{
+				const FString Unknown = Environment->SetFromText(FString::Join(Args, TEXT(" ")));
+				if (!Unknown.IsEmpty())
+				{
+					UE_LOG(LogTemp, Warning, TEXT("envgen.Set: unknown %s"), *Unknown);
+				}
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("envgen.Set: this level has no EnvGenEnvironment"));
+			}
+		}));
+}
+
+AEnvGenEnvironment::AEnvGenEnvironment()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.25f;
+}
+
+AEnvGenEnvironment* AEnvGenEnvironment::Find(const UWorld* World)
+{
+	return FirstActor<AEnvGenEnvironment>(World);
+}
+
+void AEnvGenEnvironment::SunPosition(double& ElevationDeg, double& AzimuthDeg) const
+{
+	// Cooper's declination and the hour angle of local solar time: good to a fraction of a degree, with no clock or
+	// time zone to get wrong.
+	const double Declination = FMath::DegreesToRadians(23.44) * FMath::Sin(2 * UE_DOUBLE_PI * (284 + Conditions.DayOfYear) / 365.0);
+	const double Latitude = FMath::DegreesToRadians(LatitudeDeg);
+	// The time given is mean solar time, as the pipeline records it; the equation of time makes it the sun's own.
+	const double B = 2 * UE_DOUBLE_PI * (Conditions.DayOfYear - 81) / 364.0;
+	const double EquationMinutes = 9.87 * FMath::Sin(2 * B) - 7.53 * FMath::Cos(B) - 1.5 * FMath::Sin(B);
+	const double Hour = FMath::DegreesToRadians(15.0 * (Conditions.SolarTimeHours + EquationMinutes / 60.0 - 12.0));
+	const double SinElevation = FMath::Sin(Latitude) * FMath::Sin(Declination) + FMath::Cos(Latitude) * FMath::Cos(Declination) * FMath::Cos(Hour);
+	ElevationDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(SinElevation, -1.0, 1.0)));
+	// Bearing from north, clockwise: the hour angle is measured westward from south.
+	const double Azimuth = FMath::Atan2(FMath::Sin(Hour), FMath::Cos(Hour) * FMath::Sin(Latitude) - FMath::Tan(Declination) * FMath::Cos(Latitude));
+	AzimuthDeg = FMath::Fmod(FMath::RadiansToDegrees(Azimuth) + 180.0 + 360.0, 360.0);
+}
+
+float AEnvGenEnvironment::Season() const
+{
+	// Day length at the solstices bounds the year; where the day is between them is the season.
+	const double Latitude = FMath::DegreesToRadians(FMath::Clamp(LatitudeDeg, -65.0, 65.0));
+	const auto HalfDay = [&](double Declination) { return FMath::Acos(FMath::Clamp(-FMath::Tan(Latitude) * FMath::Tan(Declination), -1.0, 1.0)); };
+	const double Now = HalfDay(FMath::DegreesToRadians(23.44) * FMath::Sin(2 * UE_DOUBLE_PI * (284 + Conditions.DayOfYear) / 365.0));
+	const double Summer = HalfDay(FMath::DegreesToRadians(LatitudeDeg >= 0 ? 23.44 : -23.44));
+	const double Winter = HalfDay(FMath::DegreesToRadians(LatitudeDeg >= 0 ? -23.44 : 23.44));
+	return Summer > Winter ? float(FMath::Clamp((Now - Winter) / (Summer - Winter), 0.0, 1.0)) : 1.0f;
+}
+
+void AEnvGenEnvironment::Apply()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	double Elevation = 0, Azimuth = 0;
+	SunPosition(Elevation, Azimuth);
+	const float Cloud = FMath::Clamp(FMath::Max(Conditions.CloudCover, Conditions.Rain > 0 ? 0.6f + 0.4f * Conditions.Rain : 0.0f), 0.0f, 1.0f);
+	const float Murk = FMath::Clamp(FMath::Max(Conditions.Fog, 0.35f * Conditions.Rain), 0.0f, 1.0f);
+	// How much of the direct beam reaches the ground: gone below the horizon, and mostly gone under overcast.
+	const double Up = FMath::Clamp((Elevation - SunFadeEndDeg) / (SunFadeStartDeg - SunFadeEndDeg), 0.0, 1.0);
+	// Fair-weather cloud is the build's own sky, so it changes nothing; cover beyond it dims the beam.
+	const double Overcast = FMath::Clamp((Cloud - 0.25) / 0.75, 0.0, 1.0);
+	const double Through = 1.0 - 0.85 * FMath::Pow(Overcast, 1.5);
+
+	ADirectionalLight* Sun = FirstActor<ADirectionalLight>(World);
+	ASkyAtmosphere* Atmosphere = FirstActor<ASkyAtmosphere>(World);
+	if (Sun)
+	{
+		UDirectionalLightComponent* Beam = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
+		// +X is grid north, +Y east; light travels away from the sun.
+		const double GridAzimuth = Azimuth + TrueNorthFromGridNorthDeg;
+		Sun->SetActorRotation(FRotator(-FMath::Max(Elevation, SunFadeEndDeg), GridAzimuth + 180.0, 0));
+		if (ClearSunIntensity < 0)
+		{
+			ClearSunIntensity = Beam->Intensity;
+		}
+		if (Atmosphere && Elevation > 0.5)
+		{
+			// The atmosphere dims the beam along its path; the light is given the strength above it.
+			ClearSunIntensity = Atmosphere->GetComponent()->GetAtmosphericLightToMatchIlluminanceOnGround(-Beam->GetForwardVector(), float(SunLux(Elevation)));
+		}
+		Beam->SetIntensity(float(ClearSunIntensity * Up * Through));
+		Beam->SetCastShadows(Up * Through > 0.02);
+	}
+
+	if (AVolumetricCloud* Clouds = FirstActor<AVolumetricCloud>(World))
+	{
+		if (UVolumetricCloudComponent* Volume = Clouds->FindComponentByClass<UVolumetricCloudComponent>())
+		{
+			UMaterialInterface* Base = Volume->GetMaterial();
+			if (!CloudMaterial && Base)
+			{
+				CloudMaterial = UMaterialInstanceDynamic::Create(Base, this);
+				Volume->SetMaterial(CloudMaterial);
+			}
+			if (CloudMaterial)
+			{
+				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), Cloud);
+				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), FMath::Lerp(0.25f, 0.9f, Cloud));
+			}
+			// Rain cloud sits lower and is deeper than fair-weather cloud.
+			Volume->SetLayerBottomAltitude(FMath::Lerp(1.8f, 0.7f, Conditions.Rain));
+			Volume->SetLayerHeight(FMath::Lerp(2.0f, 4.0f, FMath::Max(Conditions.Rain, Cloud * 0.5f)));
+		}
+	}
+
+	if (AExponentialHeightFog* FogActor = FirstActor<AExponentialHeightFog>(World))
+	{
+		UExponentialHeightFogComponent* Haze = FogActor->GetComponent();
+		// Visibility falls from tens of kilometres on a clear day to about a hundred metres in dense fog.
+		Haze->SetFogDensity(FMath::Lerp(0.0002f, 0.12f, FMath::Pow(Murk, 2.2f)));
+		Haze->SetStartDistance(FMath::Lerp(15000.0f, 0.0f, FMath::Min(1.0f, Murk * 3)));
+		Haze->SetFogMaxOpacity(FMath::Lerp(0.35f, 1.0f, FMath::Min(1.0f, Murk * 2)));
+		Haze->SetFogHeightFalloff(FMath::Lerp(0.2f, 0.05f, Murk));
+	}
+
+	if (bExposureFollowsLight)
+	{
+		if (APostProcessVolume* Post = FirstActor<APostProcessVolume>(World))
+		{
+			const double Sine = FMath::Sin(FMath::DegreesToRadians(FMath::Max(Elevation, 0.0)));
+			// Sun and sky on the ground by day; the sky alone carries on through twilight, falling about a stop a degree.
+			const double Day = SunLux(Elevation) * Sine * Up * Through + SunLux(FMath::Max(Elevation, 5.0)) * SkyShareOfSun * FMath::Max(Sine, 0.08) * (1.0 - 0.5 * Overcast);
+			const double Twilight = Elevation < 0 ? FMath::Pow(2.0, Elevation * 1.1) : 1.0;
+			const double Ev = FMath::Max(NightEv100, FMath::Log2(FMath::Max(Day * Twilight, 1e-3) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv);
+			Post->Settings.bOverride_AutoExposureMinBrightness = true;
+			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
+			Post->Settings.AutoExposureMinBrightness = float(Ev);
+			Post->Settings.AutoExposureMaxBrightness = float(Ev);
+		}
+	}
+
+	if (Parameters)
+	{
+		const double Wind = FMath::DegreesToRadians(Conditions.WindFromDeg + 180.0 + TrueNorthFromGridNorthDeg);
+		const auto Set = [&](const TCHAR* Name, float Value) { UKismetMaterialLibrary::SetScalarParameterValue(World, Parameters, Name, Value); };
+		Set(TEXT("Season"), Season());
+		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
+		Set(TEXT("Snow"), Conditions.Snow);
+		Set(TEXT("WindSpeed"), Conditions.WindSpeedMps);
+		// The direction the air moves towards, in world X (north) and Y (east).
+		Set(TEXT("WindDirX"), float(FMath::Cos(Wind)));
+		Set(TEXT("WindDirY"), float(FMath::Sin(Wind)));
+		Set(TEXT("Daylight"), float(Up * Through));
+	}
+}
+
+void AEnvGenEnvironment::SetConditions(const FEnvGenConditions& NewConditions)
+{
+	Conditions = NewConditions;
+	Conditions.SolarTimeHours = FMath::Fmod(FMath::Fmod(Conditions.SolarTimeHours, 24.0f) + 24.0f, 24.0f);
+	Conditions.DayOfYear = FMath::Clamp(Conditions.DayOfYear, 1, 365);
+	Apply();
+}
+
+void AEnvGenEnvironment::SetSolarTime(float Hours)
+{
+	FEnvGenConditions Next = Conditions;
+	Next.SolarTimeHours = Hours;
+	SetConditions(Next);
+}
+
+void AEnvGenEnvironment::SetDayOfYear(int32 Day)
+{
+	FEnvGenConditions Next = Conditions;
+	Next.DayOfYear = Day;
+	SetConditions(Next);
+}
+
+void AEnvGenEnvironment::SetWeather(float CloudCover, float Fog, float Rain, float Snow)
+{
+	FEnvGenConditions Next = Conditions;
+	Next.CloudCover = FMath::Clamp(CloudCover, 0.0f, 1.0f);
+	Next.Fog = FMath::Clamp(Fog, 0.0f, 1.0f);
+	Next.Rain = FMath::Clamp(Rain, 0.0f, 1.0f);
+	Next.Snow = FMath::Clamp(Snow, 0.0f, 1.0f);
+	SetConditions(Next);
+}
+
+void AEnvGenEnvironment::SetWind(float SpeedMps, float FromDeg)
+{
+	FEnvGenConditions Next = Conditions;
+	Next.WindSpeedMps = FMath::Max(0.0f, SpeedMps);
+	Next.WindFromDeg = FMath::Fmod(FMath::Fmod(FromDeg, 360.0f) + 360.0f, 360.0f);
+	SetConditions(Next);
+}
+
+FString AEnvGenEnvironment::SetFromText(const FString& Text)
+{
+	FEnvGenConditions Next = Conditions;
+	TArray<FString> Words, Unknown;
+	Text.ParseIntoArrayWS(Words);
+	for (const FString& Word : Words)
+	{
+		FString Key, Value;
+		if (!Word.Split(TEXT("="), &Key, &Value))
+		{
+			Unknown.Add(Word);
+			continue;
+		}
+		const float Number = FCString::Atof(*Value);
+		Key = Key.ToLower();
+		if (Key == TEXT("time") || Key == TEXT("solar_time_hours")) Next.SolarTimeHours = Number;
+		else if (Key == TEXT("day") || Key == TEXT("day_of_year")) Next.DayOfYear = FMath::RoundToInt(Number);
+		else if (Key == TEXT("cloud") || Key == TEXT("cloud_cover")) Next.CloudCover = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("fog")) Next.Fog = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("rain")) Next.Rain = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("snow")) Next.Snow = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("wind") || Key == TEXT("wind_speed_mps")) Next.WindSpeedMps = FMath::Max(0.0f, Number);
+		else if (Key == TEXT("winddir") || Key == TEXT("wind_from_deg")) Next.WindFromDeg = Number;
+		else Unknown.Add(Key);
+	}
+	SetConditions(Next);
+	return FString::Join(Unknown, TEXT(", "));
+}
+
+void AEnvGenEnvironment::ReadConditionsFile()
+{
+	const FDateTime Stamp = IFileManager::Get().GetTimeStamp(*ConditionsFile);
+	if (Stamp == FDateTime::MinValue() || Stamp == ConditionsFileStamp)
+	{
+		return;
+	}
+	FString Text;
+	TSharedPtr<FJsonObject> Root;
+	// A writer may be part-way through the file; it is read again on the next check.
+	if (!FFileHelper::LoadFileToString(Text, *ConditionsFile) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root)
+	{
+		return;
+	}
+	ConditionsFileStamp = Stamp;
+	FString Words;
+	for (const auto& Field : Root->Values)
+	{
+		double Number = 0;
+		if (Field.Value->TryGetNumber(Number))
+		{
+			Words += FString::Printf(TEXT("%s=%f "), *Field.Key, Number);
+		}
+	}
+	SetFromText(Words);
+}
+
+void AEnvGenEnvironment::BeginPlay()
+{
+	Super::BeginPlay();
+	FParse::Value(FCommandLine::Get(), TEXT("EnvGenConditions="), ConditionsFile);
+	FString Initial;
+	// Until something is set, the level keeps the light the build fitted to the imagery.
+	if (FParse::Value(FCommandLine::Get(), TEXT("EnvGenSet="), Initial))
+	{
+		SetFromText(Initial.Replace(TEXT(","), TEXT(" ")));
+	}
+}
+
+void AEnvGenEnvironment::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (!ConditionsFile.IsEmpty())
+	{
+		ReadConditionsFile();
+	}
+}
+

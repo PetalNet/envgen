@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--name", help="what to call the environment in the library")
     build_parser.add_argument("--date", help="YYYY-MM the map should look like when first loaded (default: this month)")
     build_parser.add_argument("--seed", type=int, default=1, help="seed for everything invented (default 1)")
-    build_parser.add_argument("--layers", default="buildings,reflectance", help="optional layers, comma separated")
+    build_parser.add_argument("--layers", default="buildings,reflectance,roads", help="optional layers, comma separated")
     build_parser.add_argument("--home", type=Path, help="work, cache and library root (default: ENVGEN_HOME or ~/envgen)")
     build_parser.add_argument("--library", type=Path, help="where finished environments go (default: HOME/library)")
     build_parser.add_argument("--engine", help="Unreal Engine install to build with (default: the newest installed)")

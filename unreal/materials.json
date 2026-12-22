@@ -56,30 +56,30 @@
 			"size_cm": 300
 		},
 		"paved": {
-			"asset": "concrete_floor_worn_001",
+			"asset": "asphalt_06",
+			"size_cm": 300,
 			"maps": {
 				"base_colour": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
-					"md5": "e35597cca586150b1ab2aa9a331a39c5",
-					"bytes": 118806
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_06/asphalt_06_diff_1k.jpg",
+					"md5": "3d92683ec4481c35a43b4034f8363bc3",
+					"bytes": 789488
 				},
 				"normal": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
-					"md5": "9de6626758f8793b71182b892c110827",
-					"bytes": 110906
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_06/asphalt_06_nor_gl_1k.jpg",
+					"md5": "a699e3d31f0bf5f03ea7e635e2d59ca2",
+					"bytes": 829479
 				},
 				"roughness": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
-					"md5": "b158eae73029ac6a849481274a0e1b35",
-					"bytes": 181942
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_06/asphalt_06_rough_1k.jpg",
+					"md5": "a5c0f46884c262df92580e50c646e832",
+					"bytes": 323473
 				},
 				"height": {
-					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_disp_1k.jpg",
-					"md5": "0b32e6d3d15e8414c9a92a463e367599",
-					"bytes": 150224
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_06/asphalt_06_disp_1k.jpg",
+					"md5": "8c4b36bc3ccefe0ad7c5ac964709da6f",
+					"bytes": 396899
 				}
-			},
-			"size_cm": 300
+			}
 		}
 	},
 	"note": "size_cm is the ground each scan covers, from the asset's published dimensions, so one repeat is that long",

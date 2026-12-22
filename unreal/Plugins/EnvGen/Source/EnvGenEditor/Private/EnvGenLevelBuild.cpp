@@ -16,6 +16,7 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EnvGenGameMode.h"
+#include "EnvGenEnvironment.h"
 #include "EnvGenSiteInfo.h"
 #include "FileHelpers.h"
 #include "GameFramework/PlayerStart.h"
@@ -766,6 +767,17 @@ namespace
 		Out.Lighting.ElevationDeg = (*Light)->GetNumberField(TEXT("elevation_deg"));
 		Out.Lighting.SunLux = (*Light)->GetNumberField(TEXT("sun_lux"));
 		Out.Lighting.ExposureEv100 = (*Light)->GetNumberField(TEXT("exposure_ev100"));
+		FString Day, SolarTime;
+		FDateTime Parsed;
+		if ((*Light)->TryGetStringField(TEXT("date"), Day) && FDateTime::ParseIso8601(*Day, Parsed))
+		{
+			Out.Lighting.DayOfYear = FMath::Clamp(Parsed.GetDayOfYear(), 1, 365);
+		}
+		FString Hours, Minutes;
+		if ((*Light)->TryGetStringField(TEXT("solar_time"), SolarTime) && SolarTime.Split(TEXT(":"), &Hours, &Minutes))
+		{
+			Out.Lighting.SolarTimeHours = FCString::Atod(*Hours) + FCString::Atod(*Minutes) / 60.0;
+		}
 		return true;
 	}
 
@@ -2770,7 +2782,16 @@ return float4(dx,dy);
 			UMaterialEditingLibrary::ConnectMaterialProperty(Visible, TEXT(""), MP_EmissiveColor);
 		}
 		UMaterialEditingLibrary::ConnectMaterialProperty(Normal, TEXT(""), MP_Normal);
-		UMaterialEditingLibrary::ConnectMaterialProperty(Rough, TEXT(""), MP_Roughness);
+		// Outdoor ground is matt: soil, turf, asphalt and weathered concrete all scatter light widely. A scan of a
+		// smooth surface would mirror a low sun across a whole lot, so its roughness only varies the top of the range.
+		UMaterialExpressionLinearInterpolate* Matt = Node<UMaterialExpressionLinearInterpolate>(Material, 300, 300);
+		Matt->ConstA = 0.82f;
+		Matt->ConstB = 1.0f;
+		Matt->Alpha.Connect(0, Rough);
+		UMaterialEditingLibrary::ConnectMaterialProperty(Matt, TEXT(""), MP_Roughness);
+		UMaterialExpressionConstant* GroundSpecular = Node<UMaterialExpressionConstant>(Material, 300, 400);
+		GroundSpecular->R = 0.3f;
+		UMaterialEditingLibrary::ConnectMaterialProperty(GroundSpecular, TEXT(""), MP_Specular);
 		if (GrassSharp)
 		{
 			UMaterialExpressionCustom* UnevenNormal = Node<UMaterialExpressionCustom>(Material, 500, 1000);
@@ -3397,6 +3418,13 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 		{
 			Site->StencilClasses.Add(FName(*Class.Key), int32(Class.Value->AsNumber()));
 		}
+		// The actor that changes the light and weather while the map runs starts at the conditions built here.
+		AEnvGenEnvironment* Environment = World->SpawnActor<AEnvGenEnvironment>();
+		Environment->SetActorLabel(TEXT("EnvGenEnvironment"));
+		Environment->LatitudeDeg = Site->OriginLatitudeDeg;
+		Environment->TrueNorthFromGridNorthDeg = Site->TrueNorthFromGridNorthDeg;
+		Environment->Conditions.DayOfYear = Manifest.Lighting.DayOfYear;
+		Environment->Conditions.SolarTimeHours = float(Manifest.Lighting.SolarTimeHours);
 	}
 
 	/**
