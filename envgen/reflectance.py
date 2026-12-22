@@ -27,6 +27,24 @@ CLEAR_SHARE = 0.9
 MARGIN_M = 200.0
 
 
+# The median of this many clear scenes is steady; more only costs requests. Hand-set.
+MAX_SCENES = 5
+# A scene the catalogue calls cloudier than this is not opened. Hand-set.
+MAX_CLOUD_PERCENT = 40.0
+
+
+def _candidates(items: list[dict], crs: str) -> list[dict]:
+    """Scenes on the site's own grid, clearest first, without opening any of them."""
+    def grid(item: dict) -> str | None:
+        properties = item["properties"]
+        code = properties.get("proj:code") or (f"EPSG:{properties['proj:epsg']}" if properties.get("proj:epsg") else None)
+        return code
+
+    kept = [item for item in items if grid(item) in (None, crs)
+            and item["properties"].get("eo:cloud_cover", 0.0) <= MAX_CLOUD_PERCENT]
+    return sorted(kept, key=lambda item: (item["properties"].get("eo:cloud_cover", 0.0), item["properties"]["datetime"]))
+
+
 def _months(month: str):
     """The month asked for, then the same month in each of the three years before: seasons repeat, clouds do not."""
     year, number = (int(part) for part in month.split("-"))
@@ -49,6 +67,13 @@ def _search(lon: float, lat: float, year: int, month: int) -> list[dict]:
 
 def fetch_reflectance(crs: str, centre: tuple[float, float], half_m: float, month: str, target: Path) -> dict | None:
     """Write the month's median clear reflectance over the square, and return its source record; None with no clear scene."""
+    # Only headers and the window's blocks are read, and a stalled connection is dropped and asked again.
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_TIMEOUT="60", GDAL_HTTP_CONNECTTIMEOUT="20",
+                      GDAL_HTTP_MAX_RETRY="4", GDAL_HTTP_RETRY_DELAY="5", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"):
+        return _fetch_reflectance(crs, centre, half_m, month, target)
+
+
+def _fetch_reflectance(crs: str, centre: tuple[float, float], half_m: float, month: str, target: Path) -> dict | None:
     reach = half_m + MARGIN_M
     # Snapped to the 20 m grid of the scene classification, so both resolutions cut the same ground.
     bounds = tuple(20 * round(value / 20) for value in (centre[0] - reach, centre[1] - reach, centre[0] + reach, centre[1] + reach))
@@ -56,7 +81,9 @@ def fetch_reflectance(crs: str, centre: tuple[float, float], half_m: float, mont
     for year, number in _months(month):
         stack, used = [], []
         transform = grid = None
-        for item in sorted(_search(lon, lat, year, number), key=lambda found: found["properties"]["datetime"]):
+        for item in _candidates(_search(lon, lat, year, number), crs):
+            if len(used) == MAX_SCENES:
+                break
             assets = item["assets"]
             with rasterio.open("/vsicurl/" + assets["scl"]["href"]) as scl:
                 # A point near a zone edge is also covered by the next zone's scenes; only this site's grid is read.

@@ -29,7 +29,7 @@ def geojson(path, features):
     for ring, tags in features:
         points = [to_wgs(h.WEST + east, h.SOUTH + north) for east, north in ring]
         collection.append(
-            {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [points]}, "properties": tags}
+            {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [points]}, "properties": {"private_home": False} | tags}
         )
     path.write_text(json.dumps({"type": "FeatureCollection", "features": collection}))
 

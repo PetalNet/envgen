@@ -30,6 +30,7 @@ from . import (
     lidar,
     light,
     orthophoto,
+    privacy,
     procfill,
     roof_survey,
     streetscape,
@@ -464,6 +465,7 @@ def build_buildings(
         )
     if site.building_reference:
         buildings.apply_reference(records, Path(site.building_reference.location))
+    homes = privacy.generalise_records(records, footprints, site.seed, architecture.describe)
     (out / "buildings.json").write_text(json.dumps({"buildings": records}, separators=(",", ":"), allow_nan=False))
     accuracy = [
         {
@@ -479,6 +481,7 @@ def build_buildings(
     (out / "building_accuracy.json").write_text(json.dumps({"buildings": accuracy}, separators=(",", ":")))
     priors = [
         *architecture.PRIORS,
+        *privacy.PRIORS,
         "prior: a roof's photo colour becomes albedo by the paved class's curve"
         if curve
         else "prior: a roof's photo colour becomes albedo by the global scale",
@@ -492,6 +495,7 @@ def build_buildings(
         "files": ["buildings.json", "building_accuracy.json"],
         "file": "buildings.json",
         "count": len(records),
+        "private_homes_generated": homes,
         "height_from": by_height,
         "by_dataset": {
             str(name): sum(record["dataset"] == name for record in records)
@@ -1651,7 +1655,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         if site.building_reference:
             footprints = buildings.reference_outlines(footprints, Path(site.building_reference.location), tile)
         tree_exclusions = buildings.tree_exclusions(path, site.crs, tile, footprints)
-        roofs = buildings.mask(footprints, tile, lidar.CELL_M)
+        # Homes are built from generated outlines. Their real outlines only hide the real roofs in the ground photo.
+        footprints, real_homes = privacy.anonymise_footprints(footprints, site.seed)
+        roofs = buildings.mask(footprints + [{"polygon": home, "tags": {}} for home in real_homes], tile, lidar.CELL_M)
         sources["buildings"] = {
             "kind": site.buildings.kind,
             "license": site.buildings.license,
@@ -1664,6 +1670,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         [
             sources["buildings"]["sha256"],
             buildings.SETTINGS,
+            privacy.PRIORS,
             hashlib.sha256(b"".join(item["polygon"].wkb for item in footprints)).hexdigest(),
         ]
         if site.buildings

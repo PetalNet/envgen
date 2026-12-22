@@ -25,6 +25,7 @@ ELEVATION = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevatio
 NAIP = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer"
 LIDAR_INDEX = "https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson"
 CANOPY = "https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/{quadkey}.tif"
+STRUCTURES = "https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0"
 # Public Overpass servers answer or refuse by load, so each is tried in turn.
 OVERPASS = (
     "https://overpass-api.de/api/interpreter",
@@ -156,6 +157,72 @@ def find_canopy(lat: float, lon: float, get=_get) -> dict | None:
     }
 
 
+# A building this small with no stated use is taken for a house or its outbuilding. Hand-set: larger than nearly
+# every detached house, smaller than nearly every school, store or hall.
+HOUSE_MAX_M2 = 450.0
+
+
+def is_private_home(occupancy: str | None, area_m2: float | None) -> bool:
+    """Whether a building is treated as someone's home: built to look real, never as a copy of the real one.
+
+    Anything residential is private. So is anything house-sized whose use is not stated: a mistake in sorting
+    then errs toward anonymising.
+    """
+    if occupancy and occupancy.lower() == "residential":
+        return True
+    known_public = occupancy and occupancy.lower() not in ("unclassified", "")
+    return not known_public and (area_m2 is None or area_m2 < HOUSE_MAX_M2)
+
+
+def fetch_structures(bounds_ll: tuple[float, float, float, float], target: Path, get=_get) -> dict | None:
+    """Building outlines with their use, from the national structures inventory, as WGS84 GeoJSON.
+
+    Each feature says what the building is used for and whether it is a private home, which decides how it is
+    built: public and large buildings follow their real shape, homes are generated.
+    """
+    features, offset = [], 0
+    while True:
+        query = urllib.parse.urlencode({
+            "where": "1=1", "geometry": ",".join(f"{value:.6f}" for value in bounds_ll),
+            "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
+            "outSR": 4326, "outFields": "OCC_CLS,PRIM_OCC,HEIGHT,SQMETERS,IMAGE_DATE", "f": "geojson",
+            "resultOffset": offset, "resultRecordCount": 2000,
+        })
+        page = json.loads(get(f"{STRUCTURES}/query?{query}"))
+        if "error" in page:
+            raise ResolveError(f"the structures service refused the query: {page['error']}")
+        for feature in page.get("features", []):
+            geometry, raw = feature.get("geometry"), feature.get("properties") or {}
+            if not geometry or geometry["type"] not in ("Polygon", "MultiPolygon"):
+                continue
+            properties = {
+                "dataset": "USA Structures",
+                "occupancy": raw.get("OCC_CLS"),
+                "use": raw.get("PRIM_OCC"),
+                "private_home": is_private_home(raw.get("OCC_CLS"), raw.get("SQMETERS")),
+            }
+            if isinstance(raw.get("HEIGHT"), (int, float)) and raw["HEIGHT"] > 0:
+                properties["height_m"] = float(raw["HEIGHT"])
+            features.append({"type": "Feature", "properties": properties, "geometry": geometry})
+        if not page.get("properties", {}).get("exceededTransferLimit") and not page.get("exceededTransferLimit"):
+            break
+        offset += len(page.get("features", []))
+        if not page.get("features"):
+            break
+    if not features:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")))
+    return {
+        "kind": "file",
+        "path": target.name,
+        "license": "USA Structures, FEMA and Oak Ridge National Laboratory, public domain",
+        "date": f"inventory as served on {date.today().isoformat()}; outlines traced from imagery of varying dates",
+        "attribution": "Oak Ridge National Laboratory; FEMA Geospatial Response Office",
+        "license_url": "https://gis-fema.hub.arcgis.com/pages/usa-structures",
+    }
+
+
 def overpass(query: str, get=_get, attempts: int = 3) -> dict:
     """Ask each public Overpass server in turn, a few times over, and return the first answer that parses."""
     import time
@@ -254,7 +321,10 @@ def resolve(
         to_ll = Transformer.from_crs(crs, 4326, always_xy=True)
         west, south = to_ll.transform(east - reach, north - reach)
         east_ll, north_ll = to_ll.transform(east + reach, north + reach)
-        optional("buildings", lambda: fetch_buildings((west, south, east_ll, north_ll), out / "buildings.geojson"))
+        bounds_ll = (west, south, east_ll, north_ll)
+        optional("buildings", lambda: fetch_structures(bounds_ll, out / "buildings.geojson"))
+        if "buildings" not in sources:
+            optional("buildings", lambda: fetch_buildings(bounds_ll, out / "buildings.geojson"))
     site = {
         "schema_version": 1,
         "site_id": name,
