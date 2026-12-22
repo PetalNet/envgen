@@ -139,6 +139,36 @@ def _simple(polygon: Polygon) -> list[Polygon]:
     return [part for piece in pieces.geoms for part in _simple(piece)]
 
 
+def _ring(piece, half: float) -> list[list[float]] | None:
+    """A polygon's outline as the inventory stores it: inside the tile, to the millimetre, simple and with area.
+
+    Clamping and rounding can fold a sliver over itself; such an outline is repaired when a simple polygon of
+    it remains and dropped when not, since the inventory accepts only simple rings.
+    """
+    for attempt in range(2):
+        ring = []
+        for x, y in list(piece.exterior.coords)[:-1]:
+            point = [round(min(max(x, -half), half), 3), round(min(max(y, -half), half), 3)]
+            if not ring or ring[-1] != point:
+                ring.append(point)
+        if len(ring) > 1 and ring[0] == ring[-1]:
+            ring.pop()
+        if len(ring) >= 3:
+            polygon = Polygon(ring)
+            if polygon.is_valid and polygon.area >= MIN_AREA_M2:
+                return ring
+            if attempt == 0:
+                repaired = polygon.buffer(0)
+                parts = [repaired] if repaired.geom_type == "Polygon" else [
+                    g for g in getattr(repaired, "geoms", []) if g.geom_type == "Polygon"]
+                parts = [part for part in parts if part.area >= MIN_AREA_M2]
+                if parts:
+                    piece = max(parts, key=lambda part: part.area)
+                    continue
+        return None
+    return None
+
+
 def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
     """The streetscape inventory (tile-centred east/north metres) for an Overpass JSON response, and counts."""
     to_site = Transformer.from_crs(4326, crs, always_xy=True).transform
@@ -253,8 +283,9 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
         if tapered:
             source += "; transition to a wider continuation inferred, length up to four times the width change"
         for index, piece in enumerate(pieces):
-            ring = [[round(min(max(x, -half), half), 3), round(min(max(y, -half), half), 3)]
-                    for x, y in list(piece.simplify(0.05).exterior.coords)[:-1]]
+            ring = _ring(piece.simplify(0.05), half)
+            if ring is None:
+                continue
             features.append(
                 {
                     "id": f"osm-way-{way['id']}-{index}",
@@ -329,9 +360,9 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
         if part.geom_type != "Polygon" or part.area < MIN_AREA_M2:
             continue
         for piece in _simple(part):
-            if piece.area >= MIN_AREA_M2:
+            if piece.area >= MIN_AREA_M2 and (ring := _ring(piece, half)) is not None:
                 features.append({"id": f"osm-parking-area-{len(features)}", "type": "parking_area",
-                                 "ring": list(map(list, piece.exterior.coords[:-1])), "confidence": TAG_CONFIDENCE,
+                                 "ring": ring, "confidence": TAG_CONFIDENCE,
                                  "evidence": "OpenStreetMap surface parking outline, holes and crossing roads excluded"})
     stamp = osm.get("osm3s", {}).get("timestamp_osm_base", "unknown")
     summary = {"widths": widths, "parking_aisles_dropped": parking_aisles, "service_roads_cut_by_lots": clipped,

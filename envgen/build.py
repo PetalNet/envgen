@@ -950,6 +950,10 @@ def build_vehicles(tile: Tile, crs: str, imagery: Path, out: Path, classes: dict
     }
 
 
+# How far paving's colour is drawn to its own grey.
+PAVED_NEUTRAL = 0.7
+
+
 def build_macro_colour(
     tile: Tile,
     crs: str,
@@ -1002,6 +1006,12 @@ def build_macro_colour(
                 by_class[index], measured[layer["name"]] = _measured_colour(
                     by_class[index], shares[index], sunlit, tile, crs, reflectance, reflectance_bands, sigma * spacing
                 )
+        for index, layer in enumerate(layers):
+            if layer["name"] == "paved":
+                # Asphalt and concrete are close to grey. The photo's warm cast, and what is left where
+                # vehicles were taken out of it, are not the paving's own colour.
+                grey = by_class[index].mean(axis=0, keepdims=True)
+                by_class[index] = grey + (by_class[index] - grey) * (1 - PAVED_NEUTRAL)
         albedo = sum(share * colour for share, colour in zip(shares, by_class, strict=True))
         smooth = surface.to_encoded(albedo)
     else:
@@ -1017,6 +1027,7 @@ def build_macro_colour(
         "priors": [
             f"prior: {', '.join(surface.SEASONAL)} changes with the season, so it takes the reflectance raster's colour pixel by pixel; other classes keep the photo's pattern",
             f"prior: a cell is in reach of the measurement with {MEASURED_REACH_MIN:.0%} of the low-pass's weight on pure pixels",
+            f"prior: paving is near grey, so its colour is drawn {PAVED_NEUTRAL:.0%} of the way to its own grey",
         ]
         if measured
         else [],
@@ -1831,6 +1842,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             [sha256_file(out / name) for name in classes["files"]],
             MACRO_PIXELS,
             MACRO_LOW_PASS_M,
+            PAVED_NEUTRAL,
             bands,
             classes["albedo"].get("curves"),
             [

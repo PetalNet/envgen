@@ -30,6 +30,33 @@ does not change where one data source ends.
 a stage (`resolve`, `data`, `level`, `package`), and a run that stops resumes where it was. Work, the download cache
 and the library live under `ENVGEN_HOME` (default `~/envgen`), outside this repository.
 
+### Maps of any size
+
+A map up to 1008 m is one tile. Anything larger is a grid of 1008 m tiles on one projection and one origin, built
+from the middle outwards: a 4 km map is 16 tiles, a 10 km one is 100. Each tile is its own level under
+`Content/EnvGen/Tiles/<id>`; the map you open holds the sky, the records, one far stand-in per tile and an
+`EnvGenTiles` actor that loads the full tile around every viewer and lets it go again behind them. Viewers are the
+players' cameras, plus any actor passed to `AddViewer` (a vehicle, a robot, a camera nobody is looking through).
+A tile takes about six minutes, and a run that stops resumes at the next tile. A tile whose sources fail is tried
+again twice, then left as far ground and named at the end; running the command again tries it once more.
+
+### Light, weather and season while the map runs
+
+Nothing about the time or the weather is fixed when a map is built. Every map has an `EnvGenEnvironment` actor:
+
+| From | How |
+| --- | --- |
+| Blueprint or C++ | `SetSolarTime`, `SetDayOfYear`, `SetWeather(cloud, fog, rain, snow)`, `SetWind`, `SetConditions` |
+| Console | `envgen.Set time=18.5 day=290 cloud=0.8 fog=0.3` |
+| Command line | `-EnvGenSet=time=6,fog=0.6` for the start, `-EnvGenConditions=<file.json>` to follow a file as it changes |
+
+`time` is local solar time in hours and `day` the day of the year; the sun's path comes from the site's latitude,
+and below the horizon the same light becomes the moon. `cloud`, `fog`, `rain` and `snow` run from 0 to 1. Exposure
+follows the light as a camera's would unless `bExposureFollowsLight` is cleared. Until something is set, a map
+shows the light its build fitted to the imagery. Sun, sky, cloud cover, fog and exposure respond today; wet ground,
+falling rain, lying snow and leaf fall are written to a material parameter collection when one is given, and
+nothing in the generated materials reads them yet.
+
 A build needs Windows, Unreal Engine 5.8 or newer installed from the Epic launcher, Python 3.12 and about 40 GB of
 free disk. Maps are made for the team that builds them: by default a build may use sources whose terms allow internal
 use only, and records that in the package. `--distributable` restricts it to sources that allow passing the map on.
@@ -40,8 +67,9 @@ use only, and records that in the package. `--distributable` restricts it to sou
 <library>/<name>/
     environment.json     what it is, where it is on Earth, what it was made from
     ATTRIBUTION.txt      the notices its sources require
-    Content/EnvGen/      the level and everything it references
+    Content/EnvGen/      the level and everything it references (and Tiles/, in a map of many tiles)
     Plugins/EnvGen/      the runtime plugin the level's actors come from
+    previews/            the standard views at four heights, eight weathers, and sheet.jpg with all of them
     build.json           the plan the level was built from
     receipt.json         what the level build checked
 ```

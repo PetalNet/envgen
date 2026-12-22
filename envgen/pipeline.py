@@ -68,20 +68,38 @@ def _powershell(script: Path, *arguments: str, log: Path) -> None:
 
 
 def build_data_for(site_path: Path, out: Path, cache: Path, say=print, **options) -> dict:
-    """The data stage. A measurement that turns out not to fit this ground is left out and the build repeated:
-    seasonal reflectance, for one, needs open sunlit ground, and a tile of closed forest has none."""
+    """The data stage. What turns out not to fit this ground is left out and the build repeated.
+
+    Seasonal reflectance needs open sunlit ground, and a tile of closed forest has none. A mapped road or lot
+    whose outline the build cannot use is dropped on its own; the rest of the streets stay.
+    """
+    import re
+
     from .build import build as build_data
 
-    try:
-        return build_data(site_path, out, cache, **options)
-    except SiteError as error:
-        site = json.loads(site_path.read_text())
-        if "sources.reflectance" not in str(error) or "reflectance" not in site.get("sources", {}):
-            raise
-        say(f"  reflectance left out: {str(error).split(': ', 1)[-1]}")
-        del site["sources"]["reflectance"]
-        site_path.write_text(json.dumps(site, indent="\t") + "\n")
-        return build_data(site_path, out, cache, **options)
+    for _ in range(40):
+        try:
+            return build_data(site_path, out, cache, **options)
+        except SiteError as error:
+            site = json.loads(site_path.read_text())
+            sources = site.get("sources", {})
+            feature = re.match(r"feature (\S+): ", str(error))
+            if "sources.reflectance" in str(error) and "reflectance" in sources:
+                say(f"  reflectance left out: {str(error).split(': ', 1)[-1]}")
+                del sources["reflectance"]
+                site_path.write_text(json.dumps(site, indent="\t") + "\n")
+            elif feature and sources.get("streetscape", {}).get("kind") == "file":
+                streets_path = site_path.parent / sources["streetscape"]["path"]
+                streets = json.loads(streets_path.read_text())
+                kept = [item for item in streets["features"] if item.get("id") != feature.group(1)]
+                if len(kept) == len(streets["features"]):
+                    raise
+                say(f"  left out of the streets: {error}")
+                streets["features"] = kept
+                streets_path.write_text(json.dumps(streets, separators=(",", ":")) + "\n")
+            else:
+                raise
+    raise PipelineError(f"too many unusable inputs for {site_path}")
 
 
 class Run:
@@ -263,7 +281,8 @@ def run_world(
     plugin = _tree_digest(UNREAL / "Plugins")
     compiled = False
     built, failed = [], []
-    for number, tile in enumerate(order, 1):
+    def build_tile(number: int, tile: dict) -> None:
+        nonlocal compiled
         record = tiles_state.setdefault(tile["id"], {})
         tile_dir = job.work / "tiles" / tile["id"]
         site_dir, build_dir = tile_dir / "site", tile_dir / "build"
@@ -304,9 +323,22 @@ def run_world(
                     built.append(tile | {"build": str(build_dir), "internal_only": bool(manifest.get("internal_only"))})
         except (PipelineError, SiteError, resolving.ResolveError, OSError, ValueError, RuntimeError) as error:
             record["error"] = f"{type(error).__name__}: {error}"[:2000]
-            failed.append(tile["id"])
+            failed.append(tile)
             save()
             say(f"[tile {number}/{len(order)} {tile['id']}] failed and left as far ground: {record['error'].splitlines()[0]}")
+
+    for number, tile in enumerate(order, 1):
+        build_tile(number, tile)
+    # Most failures are the network's. Each failed tile gets two more tries, a while apart, before it is left out.
+    for wait_s in (60, 600):
+        if not failed:
+            break
+        again, failed[:] = list(failed), []
+        say(f"[world] trying {len(again)} failed tiles again in {wait_s} s")
+        time.sleep(wait_s)
+        for tile in again:
+            build_tile(order.index(tile) + 1, tile)
+    failed = [tile["id"] for tile in failed]
     if until in ("resolve", "data"):
         return job.state
     if not built:
