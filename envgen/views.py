@@ -96,8 +96,16 @@ def plan(manifest: dict, build: Path) -> list[dict]:
                                for record in records if record.get("rings")], dtype=float).reshape(-1, 4)
         inside = footprints[(np.abs(footprints[:, 0]) < reach) & (np.abs(footprints[:, 1]) < reach)]
         for index, building in enumerate(_spread(inside, 3, rng)):
-            views.append(_looking_at(f"eye-building-{index + 1}", "eye", (building[0], building[1]),
-                                     18 + building[3] + building[2], 160, EYE_M, 6))
+            distance = 18 + building[3] + building[2]
+            # From the south if that spot is in the open; otherwise the first bearing that is. A camera standing in
+            # the building next door photographs its inside.
+            for bearing in (160, 200, 120, 240, 80, 280, 20, 340):
+                east = building[0] + distance * math.sin(math.radians(bearing))
+                north = building[1] + distance * math.cos(math.radians(bearing))
+                if (np.hypot(east - footprints[:, 0], north - footprints[:, 1]) > footprints[:, 3] + 3).all():
+                    views.append(_looking_at(f"eye-building-{index + 1}", "eye", (building[0], building[1]),
+                                             distance, bearing, EYE_M, 6))
+                    break
 
     # Open ground: places with no tree within 15 m, found on a coarse grid.
     grid = np.array([(east, north) for east in np.arange(-reach, reach, 40.0) for north in np.arange(-reach, reach, 40.0)])
