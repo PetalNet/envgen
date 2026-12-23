@@ -22,6 +22,8 @@
 #include "Common/UdpSocketBuilder.h"
 #include "Interfaces/IPv4/IPv4Endpoint.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
 #include "SocketSubsystem.h"
 #include "Sockets.h"
 #include "Serialization/JsonReader.h"
@@ -390,7 +392,27 @@ void AEnvGenEnvironment::ReadControlPort()
 			break;
 		}
 		Bytes[Read] = 0;
-		const FString Unknown = SetFromText(FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes))).Replace(TEXT(","), TEXT(" ")));
+		FString Words = FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes))).Replace(TEXT(","), TEXT(" "));
+		// "shot=NAME" saves what the game window shows to Saved/Screenshots/EnvGen/NAME.png; the name is kept to
+		// letters, digits, - and _ so that nothing can be written anywhere else.
+		FString Shot;
+		if (FParse::Value(*Words, TEXT("shot="), Shot))
+		{
+			Words.ReplaceInline(*(TEXT("shot=") + Shot), TEXT(""));
+			FString Name;
+			for (const TCHAR Letter : Shot)
+			{
+				if (FChar::IsAlnum(Letter) || Letter == TEXT('-') || Letter == TEXT('_'))
+				{
+					Name.AppendChar(Letter);
+				}
+			}
+			if (!Name.IsEmpty())
+			{
+				FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/EnvGen") / Name.Left(64) + TEXT(".png"), false, false);
+			}
+		}
+		const FString Unknown = SetFromText(Words);
 		// The sender hears what was not understood, or "ok".
 		const FTCHARToUTF8 Reply(Unknown.IsEmpty() ? TEXT("ok") : *(TEXT("unknown: ") + Unknown));
 		int32 Sent = 0;

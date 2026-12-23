@@ -14,7 +14,8 @@ ENVIRONMENT = {
 
 def test_the_flight_record_starts_the_map_at_its_origin_with_the_vehicle_above_its_spawn_spot():
     record = flight.describe(ENVIRONMENT, "Windows/Game.exe", "abc123")
-    assert record["args"] == ["/Game/EnvGen/Maps/Site?game=/Script/ProjectAirSim.ProjectAirSimGameMode"]
+    assert record["args"] == ["/Game/EnvGen/Maps/Site?game=/Script/ProjectAirSim.ProjectAirSimGameMode", "-EnvGenControl=8998"]
+    assert record["conditions_port"] == 8998
     assert record["home"] == {"latitude": 40.5, "longitude": -100.25, "altitude": 512.0}
     # North-east-down: above the ground is negative, by the ground's height there and the clearance.
     assert record["spawn"] == {"north_m": 15.0, "east_m": -5.0, "down_m": -2.75}

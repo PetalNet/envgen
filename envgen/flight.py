@@ -25,6 +25,8 @@ PLUGINS = ("ProjectAirSim", "Drone", "Rover")
 EDITOR_ONLY = ("PythonScriptPlugin", "EditorScriptingUtilities")
 # A vehicle is set down this far above the ground, so it settles onto it and never starts inside it.
 SPAWN_CLEARANCE_M = 2.0
+# Clear of Project AirSim's own ports (8989, 8990, and 9002 upward for vehicles).
+CONDITIONS_PORT = 8998
 HOST = Path(__file__).resolve().parent.parent / "unreal" / "Host"
 
 
@@ -39,7 +41,9 @@ def describe(environment: dict, exe: str, commit: str) -> dict:
         "title": f"envgen map{f', {side / 1000:g} km' if side else ''}, live weather and seasons",
         "exe": exe,
         # The level names its own game mode; the simulator's replaces it for this run.
-        "args": [f"{environment['map']}?game={GAME_MODE}"],
+        "args": [f"{environment['map']}?game={GAME_MODE}", f"-EnvGenControl={CONDITIONS_PORT}"],
+        # Weather, season and time of day are set by sending words to this port on the same machine.
+        "conditions_port": CONDITIONS_PORT,
         "home": {"latitude": geo["origin_latitude_deg"], "longitude": geo["origin_longitude_deg"],
                  "altitude": geo["origin_height_m"]},
         "spawn": {"north_m": spawn["north_m"], "east_m": spawn["east_m"],
