@@ -26,7 +26,8 @@ does not change where one data source ends.
 | `envgen doctor`                                     | whether this machine can build                                  |
 
 `--size` is a side in metres or a preset (`field` 504 m, `site` 1008 m, `district` 4032 m, `region` 10080 m).
-`--date YYYY-MM` sets how the map looks when first loaded, `--seed` fixes everything invented, `--until` stops after
+`--date YYYY-MM` sets how the map looks when first loaded (default: the season the aerial photo was flown in, so
+ground, trees and light agree whatever month the build runs in), `--seed` fixes everything invented, `--until` stops after
 a stage (`resolve`, `data`, `level`, `package`), and a run that stops resumes where it was. Work, the download cache
 and the library live under `ENVGEN_HOME` (default `~/envgen`), outside this repository.
 
@@ -50,17 +51,29 @@ Nothing about the time or the weather is fixed when a map is built. Every map ha
 | From | How |
 | --- | --- |
 | Blueprint or C++ | `SetSolarTime`, `SetDayOfYear`, `SetWeather(cloud, fog, rain, snow)`, `SetWind`, `SetConditions` |
-| Console | `envgen.Set time=18.5 day=290 cloud=0.8 fog=0.3` |
+| Console | `envgen.Set time=18.5 day=290 cloud=0.8 fog=0.3 snowfall=0.6` |
 | Command line | `-EnvGenSet=time=6,fog=0.6` for the start, `-EnvGenConditions=<file.json>` to follow a file as it changes |
 
 `time` is local solar time in hours and `day` the day of the year; the sun's path comes from the site's latitude,
-and below the horizon the same light becomes the moon. `cloud`, `fog`, `rain` and `snow` run from 0 to 1. Exposure
-follows the light as a camera's would unless `bExposureFollowsLight` is cleared. Until something is set, a map
-shows the light its build fitted to the imagery. Sun, sky, cloud cover, fog and exposure respond. Rain darkens and
-glosses every generated surface; snow lies on whatever faces up, in drifts that close as it deepens. Both are read
-from one material parameter collection, `Content/EnvGen/Shared/MPC_Conditions`, which the actor writes and your own
-materials can read too (`Season`, `Wetness`, `Snow`, `WindSpeed`, `WindDirX`, `WindDirY`, `Daylight`). Not yet:
-falling rain and snow in the air, puddles, and leaf fall on the trees.
+and below the horizon the same light becomes the moon. `cloud`, `fog`, `rain`, `snow` (lying) and `snowfall`
+(falling) run from 0 to 1. Exposure follows the light as a camera's would unless `bExposureFollowsLight` is cleared.
+Until something is set, a map shows the light its build fitted to the imagery; where that hour is after dark on the
+target date, the map opens nearer noon and its manifest says so.
+
+What responds:
+
+- Sun, moon, sky, cloud cover, fog and exposure.
+- Rain darkens and glosses every generated surface; snow lies on whatever faces up, in drifts that close as it deepens.
+- Rain and snow fall in the air round whoever is looking, slanting and drifting with the wind
+  (`EnvGenPrecipitation`). They are not stopped by roofs or canopy.
+- Broadleaf trees follow the year: each tree turns to its own autumn colour at its own time, sheds, stands bare
+  through winter and comes back into leaf in spring, later in spring and earlier in autumn the further north.
+  Conifers keep their needles. The engine's own tree materials are copied, not changed
+  (`Content/EnvGen/Shared/Trees`).
+
+All of it is read from one material parameter collection, `Content/EnvGen/Shared/MPC_Conditions`, which the actor
+writes and your own materials can read too (`Season`, `Leaf`, `Autumn`, `Wetness`, `Snow`, `Rainfall`, `Snowfall`,
+`WindSpeed`, `WindDirX`, `WindDirY`, `Daylight`). Not yet: puddles, and grass that browns in winter.
 
 A build needs Windows, Unreal Engine 5.8 or newer installed from the Epic launcher, Python 3.12 and about 40 GB of
 free disk. Maps are made for the team that builds them: by default a build may use sources whose terms allow internal
@@ -670,6 +683,16 @@ construction dates. Absolute alignment between the lidar and the site's terrain 
 build receipt records any additional terrain-clearance lift for every building. Facades without resolved street-photo
 observations, unresolved roofs, fittings, chimneys, and interiors remain priors or unmodelled details.
 
+### Signs of life at houses
+
+With `--lot-dressing invented` (the default) a share of the houses get static things that say someone lives there:
+a mailbox at the kerb (70 % of homes with a road within 45 m), one or two refuse bins by a side wall (65 %), a garden
+table with two to four chairs behind the house (35 %), a bicycle against a wall (12 %). Which house gets what is
+drawn from `--seed` and the building's id, never from anything seen at that address: nothing here is a record of a
+real home. Every piece is tagged `origin: invented` in the streetscape inventory, is left out by `--lot-dressing`
+`none`, `evidence` or `rule`, and nothing is placed inside a building or on a road. The shares are
+`streetscape.HOME_SHARES`.
+
 ## Unreal side
 
 Measured paving, field markings and props can be supplied through the optional
@@ -793,7 +816,7 @@ Before moving to a new engine version, these show whether it can host the work:
 
 ## Not in this slice
 
-Roof shapes, a mesh for each species, tree wind, weather and a moving sun, the manual edit layer that regeneration leaves alone, and
+Roof shapes, a mesh for each species, tree wind, the manual edit layer that regeneration leaves alone, and
 the simulator exports.
 
 Reviewed `building_reference` observations may include up to eight `roof_breaklines_m`

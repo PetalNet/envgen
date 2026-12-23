@@ -283,6 +283,7 @@ bool BuildEnvGenWorld(const FString& WorldManifestPath, FString& Error)
 	Environment->Conditions.DayOfYear = Lighting.DayOfYear;
 	Environment->Conditions.SolarTimeHours = float(Lighting.SolarTimeHours);
 	Environment->Parameters = EnvGenConditionsCollection();
+	EnvGenAddPrecipitation(World);
 
 	UMaterial* FarMaterial = MakeFarMaterial(Packages);
 	AEnvGenTiles* Loader = World->SpawnActor<AEnvGenTiles>();

@@ -50,6 +50,7 @@ DEFAULTS = {
     "wheel_stop": {"length_m": 1.8},
     "dumpster": {},
     "pallet": {"stack": 1},
+    "mailbox": {}, "wheelie_bin": {"colour": "bin_green"}, "garden_table": {}, "garden_chair": {}, "bicycle": {},
 }
 GEOMETRY = {
     "decal": {"image", "bounds_m"},
@@ -66,6 +67,11 @@ GEOMETRY = {
     "wheel_stop": {"point", "heading_deg", "length_m"},
     "dumpster": {"point", "heading_deg"},
     "pallet": {"point", "heading_deg", "stack"},
+    "mailbox": {"point", "heading_deg"},
+    "wheelie_bin": {"point", "heading_deg", "colour"},
+    "garden_table": {"point", "heading_deg"},
+    "garden_chair": {"point", "heading_deg"},
+    "bicycle": {"point", "heading_deg"},
 }
 # How a feature was placed: from evidence (the default), by a placement rule, or invented as clutter. Rule and
 # invented features are tagged in the output so they can be told apart and left out.
@@ -500,6 +506,40 @@ def _prop(f, meshes, priors):
                 block("wood", (0, y, z + 0.05), (1.2, 0.1, 0.1))
             for y in (-0.42, -0.21, 0, 0.21, 0.42):
                 block("wood", (0, y, z + 0.12), (1.2, 0.14, 0.025))
+    elif kind == "mailbox":
+        # A kerbside box on a post; local y points at the road.
+        rod("wood", (0, 0, -FOOTING_SINK_M), (0, 0, 1.02), 0.05)
+        block("lamp_dark", (0, 0.06, 1.13), (0.19, 0.5, 0.22))
+        block("mailbox_red", (0.11, -0.02, 1.2), (0.012, 0.16, 0.07))
+    elif kind == "wheelie_bin":
+        block(f["colour"], (0, 0, 0.56), (0.56, 0.7, 0.92))
+        block(f["colour"], (0, 0.03, 1.05), (0.6, 0.78, 0.06))
+        rod("rubber", (-0.3, 0.3, 0.1), (0.3, 0.3, 0.1), 0.1)
+        rod("lamp_dark", (-0.24, 0.4, 0.98), (0.24, 0.4, 0.98), 0.016)
+    elif kind == "garden_table":
+        block("wood", (0, 0, 0.72), (1.5, 0.85, 0.04))
+        for x in (-0.65, 0.65):
+            for y in (-0.33, 0.33):
+                rod("wood", (x, y, 0), (x, y, 0.7), 0.03)
+    elif kind == "garden_chair":
+        # Local y is the way the sitter faces.
+        block("plastic_white", (0, 0, 0.43), (0.48, 0.48, 0.035))
+        block("plastic_white", (0, -0.23, 0.68), (0.48, 0.035, 0.46))
+        for x in (-0.21, 0.21):
+            for y in (-0.21, 0.21):
+                rod("plastic_white", (x, y, 0), (x, y, 0.42), 0.017)
+    elif kind == "bicycle":
+        # Stood upright along local x: two wheels, a diamond frame, saddle and bars. A shape, not a model.
+        for hub in (-0.52, 0.52):
+            for i in range(10):
+                a0, a1 = math.tau * i / 10, math.tau * (i + 1) / 10
+                rod("rubber", (hub + 0.33 * math.cos(a0), 0, 0.34 + 0.33 * math.sin(a0)),
+                    (hub + 0.33 * math.cos(a1), 0, 0.34 + 0.33 * math.sin(a1)), 0.016)
+        for a, b in (((-0.52, 0, 0.34), (-0.05, 0, 0.3)), ((-0.05, 0, 0.3), (-0.22, 0, 0.84)), ((-0.22, 0, 0.84), (-0.52, 0, 0.34)),
+                     ((-0.2, 0, 0.8), (0.36, 0, 0.84)), ((-0.05, 0, 0.3), (0.36, 0, 0.84)), ((0.52, 0, 0.34), (0.33, 0, 0.98))):
+            rod("bike_frame", a, b, 0.017)
+        block("rubber", (-0.24, 0, 0.9), (0.24, 0.13, 0.05))
+        rod("lamp_dark", (0.33, -0.24, 0.99), (0.33, 0.24, 0.99), 0.013)
     meshes.extend(m.data for m in made.values())
 
 
@@ -876,6 +916,86 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
                     break
     # Validate like an inventory feature, which also fills each type's defaults.
     return [_feature(f, tile)[0] for f in features if all(abs(c) <= half for c in f["point"])]
+
+
+HOME_DRESSING_VERSION = 1
+# How often a house has each thing. Invented: a share of homes, not a record of any one of them.
+HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12}
+ROAD_REACH_M = 45.0
+
+
+def home_dressing(buildings, features, tile, seed: int = 0):
+    """Signs that people live in the houses: a mailbox at the kerb, bins by a side wall, a table and chairs out back,
+    now and then a bicycle. All static, all invented, each tagged so, and none copied from any real home: which house
+    gets what is drawn from the seed and the building's id, not from anything seen there.
+    """
+    homes = [b for b in buildings if b.get("architecture", {}).get("role") == "residential" and b.get("rings")]
+    if not homes:
+        return []
+    roads = [Polygon(f["ring"]) for f in features if f["type"] == "surface" and f.get("material") in ("asphalt", "concrete")]
+    roads = shapely.union_all([r for r in roads if r.is_valid]) if roads else None
+    walls = shapely.STRtree([Polygon(b["rings"][0]).buffer(0.3) for b in buildings if b.get("rings")])
+    half = tile.size_m / 2 - 2
+    out = []
+
+    def clear(point, on_road_ok=False):
+        p = shapely.Point(point)
+        if abs(point[0]) > half or abs(point[1]) > half or len(walls.query(p, predicate="intersects")):
+            return False
+        return on_road_ok or roads is None or not roads.buffer(0.3).contains(p)
+
+    def add(kind, home, what, point, heading, **more):
+        if clear(point):
+            out.append({"id": f"home-{len(out)}", "type": kind, "origin": "invented", "confidence": 0.0,
+                        "evidence": f"invented: {what}; not observed at this building",
+                        "point": (float(point[0]), float(point[1])), "heading_deg": round(float(heading) % 360, 2),
+                        **DEFAULTS[kind], **more})
+
+    for home in homes:
+        rng = np.random.default_rng([seed, int.from_bytes(hashlib.sha1(str(home["id"]).encode()).digest()[:6], "big")])
+        draw = {name: rng.random() < share for name, share in HOME_SHARES.items()}
+        style = home["architecture"]
+        centre = np.array(style.get("centre_m") or (home["east_m"], home["north_m"]), dtype=float)
+        along = np.array(style.get("along") or (1.0, 0.0), dtype=float)
+        across = np.array((-along[1], along[0]))
+        reach = {0: style.get("length_m", 10.0) / 2, 1: style.get("width_m", 8.0) / 2}
+        # The front is the side nearest a road; with no road in reach, the long side facing south.
+        front, kerb = None, None
+        if roads is not None and not roads.is_empty:
+            near = np.array(shapely.shortest_line(shapely.Point(centre), roads).coords[1])
+            gap = near - centre
+            if 1.0 < np.hypot(*gap) < ROAD_REACH_M:
+                front, kerb = gap / np.hypot(*gap), near
+        if front is None:
+            front = across if across[1] < 0 else -across
+        # Snap the front to the wall it is most square to, so things line up with the house.
+        axis = 0 if abs(front @ along) > abs(front @ across) else 1
+        forward = (along, across)[axis] * np.sign(front @ (along, across)[axis])
+        side = (along, across)[1 - axis] * (1 if rng.random() < 0.5 else -1)
+        depth, width = reach[axis], reach[1 - axis]
+        facing = math.degrees(math.atan2(forward[1], forward[0]))
+        if kerb is not None and draw["mailbox"]:
+            add("mailbox", home, "a kerbside mailbox", kerb - front * 0.7 + side * rng.uniform(2.0, 5.0), facing - 90)
+        if draw["bins"]:
+            spot = centre + side * (width + 0.75) + forward * rng.uniform(-0.6, 0.6) * depth
+            for index in range(2 if draw["second_bin"] else 1):
+                add("wheelie_bin", home, "a refuse bin by a side wall", spot + forward * 0.75 * index,
+                    math.degrees(math.atan2(side[1], side[0])) - 90 + rng.uniform(-8, 8),
+                    colour=("bin_green", "bin_blue", "bin_grey")[int(rng.integers(3))])
+        if draw["garden"]:
+            table = centre - forward * (depth + rng.uniform(2.5, 5.0)) + side * rng.uniform(-0.5, 0.5) * width
+            turn = facing + rng.uniform(-25, 25)
+            before = len(out)
+            add("garden_table", home, "a garden table behind the house", table, turn)
+            if len(out) > before:
+                t = _transform((0.0, 0.0), turn)
+                for x, y, look in ((0, 0.95, 180), (0, -0.95, 0), (1.25, 0, 90), (-1.25, 0, 270))[:int(rng.integers(2, 5))]:
+                    dx, dy, _ = t(x, y, 0)
+                    add("garden_chair", home, "a garden chair at the table", table + (dx, dy), turn + look + rng.uniform(-15, 15))
+        if draw["bicycle"]:
+            add("bicycle", home, "a bicycle against a side wall", centre - side * (width + 0.45) + forward * rng.uniform(-0.5, 0.5) * depth,
+                facing + rng.uniform(-4, 4))
+    return out
 
 
 def build_inventory(

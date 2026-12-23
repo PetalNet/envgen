@@ -63,7 +63,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs SetCommand(
 		TEXT("envgen.Set"),
-		TEXT("Set live conditions: envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 wind=6 winddir=270"),
+		TEXT("Set live conditions: envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 snowfall=0 wind=6 winddir=270"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (AEnvGenEnvironment* Environment = AEnvGenEnvironment::Find(World))
@@ -221,8 +221,17 @@ void AEnvGenEnvironment::Apply()
 		const double Wind = FMath::DegreesToRadians(Conditions.WindFromDeg + 180.0 + TrueNorthFromGridNorthDeg);
 		const auto Set = [&](const TCHAR* Name, float Value) { UKismetMaterialLibrary::SetScalarParameterValue(World, Parameters, Name, Value); };
 		Set(TEXT("Season"), Season());
+		// Broadleaf trees come into leaf in spring, turn in autumn and stand bare in winter: later in spring and
+		// earlier in autumn the further from the equator, about three days a degree either side of 38.
+		const double Day = LatitudeDeg >= 0 ? Conditions.DayOfYear : FMath::Fmod(Conditions.DayOfYear + 182.0, 365.0);
+		const double Shift = (FMath::Abs(LatitudeDeg) - 38.0) * 3.0;
+		const auto Ramp = [](double X, double From, double To) { return FMath::Clamp((X - From) / (To - From), 0.0, 1.0); };
+		Set(TEXT("Leaf"), float(Ramp(Day, 85 + Shift, 125 + Shift) * (1.0 - Ramp(Day, 288 - Shift, 325 - Shift))));
+		Set(TEXT("Autumn"), float(Ramp(Day, 268 - Shift, 300 - Shift)));
 		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
 		Set(TEXT("Snow"), Conditions.Snow);
+		Set(TEXT("Rainfall"), Conditions.Rain);
+		Set(TEXT("Snowfall"), Conditions.Snowfall);
 		Set(TEXT("WindSpeed"), Conditions.WindSpeedMps);
 		// The direction the air moves towards, in world X (north) and Y (east).
 		Set(TEXT("WindDirX"), float(FMath::Cos(Wind)));
@@ -292,6 +301,7 @@ FString AEnvGenEnvironment::SetFromText(const FString& Text)
 		else if (Key == TEXT("fog")) Next.Fog = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("rain")) Next.Rain = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("snow")) Next.Snow = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("snowfall")) Next.Snowfall = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("wind") || Key == TEXT("wind_speed_mps")) Next.WindSpeedMps = FMath::Max(0.0f, Number);
 		else if (Key == TEXT("winddir") || Key == TEXT("wind_from_deg")) Next.WindFromDeg = Number;
 		else Unknown.Add(Key);

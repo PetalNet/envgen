@@ -2582,14 +2582,23 @@ return float4(dx,dy);
 						Input.InputName = Pair.Key;
 						Input.Input.Connect(0, Pair.Value);
 					}
-					Litter->Code = TEXT(R"(float wood=1-smoothstep(0.05,0.35,Growth.b);
+					Litter->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
 float2 p=Here.xy/230.0; float2 i=floor(p), f=frac(p); f=f*f*(3-2*f);
-#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
 float n=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y);
+// Where sward meets litter the line is ragged at the scale of a tuft and of a hand, not the growth map's soft blob.
+float edge=0;
+for(int o=0;o<2;o++){float2 q=Here.xy/(o==0?38.0:11.0); float2 j=floor(q), g=frac(q); g=g*g*(3-2*g);
+  edge+=(lerp(lerp(H(j),H(j+float2(1,0)),g.x),lerp(H(j+float2(0,1)),H(j+float2(1,1)),g.x),g.y)-0.5)*(o==0?0.42:0.22);}
+float wood=1-smoothstep(0.16,0.26,Growth.b+edge*saturate(Growth.b*8)*saturate((0.55-Growth.b)*8));
 #undef H
 float luma=dot(Pattern,float3(0.3,0.6,0.1));
 float3 leaf=lerp(float3(0.060,0.050,0.038),float3(0.090,0.074,0.054),n)*clamp(1+(luma-1)*2.2,0.35,1.6);
-return lerp(Lawn,leaf,wood);)");
+// Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
+// not the bright green of a lawn in the sun.
+float shaded=(1-smoothstep(0.40,0.45,Growth.b))*(1-wood);
+float lawnLuma=dot(Lawn,float3(0.3,0.6,0.1));
+float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.55);
+return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 					SurfaceAlbedo = Litter;
 				}
 			}
@@ -3134,6 +3143,18 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 			Mesh.Instances->SetCustomDepthStencilValue(Stencil);
 			Actor->AddInstanceComponent(Mesh.Instances);
 			Mesh.Instances->RegisterComponent();
+			if (Mesh.Kind == FName(TEXT("broadleaf")))
+			{
+				// Broadleaves follow the year; conifers keep their needles.
+				const TArray<FSkeletalMaterial>& Slots = Mesh.Asset->GetMaterials();
+				for (int32 Slot = 0; Slot < Slots.Num(); ++Slot)
+				{
+					if (Slots[Slot].MaterialInterface && Slots[Slot].MaterialInterface->GetName().Contains(TEXT("Foliage")))
+					{
+						Mesh.Instances->SetMaterial(Slot, EnvGenSeasonalLeaf(Slots[Slot].MaterialInterface));
+					}
+				}
+			}
 		}
 		// The engine's cylinder is 100 cm across and 100 cm tall, centred on its origin.
 		UInstancedStaticMeshComponent* Solid = NewObject<UInstancedStaticMeshComponent>(Actor, TEXT("TreeCollision"));
@@ -3469,6 +3490,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 		Environment->Conditions.DayOfYear = Manifest.Lighting.DayOfYear;
 		Environment->Conditions.SolarTimeHours = float(Manifest.Lighting.SolarTimeHours);
 		Environment->Parameters = EnvGenConditionsCollection();
+		EnvGenAddPrecipitation(World);
 	}
 
 	/**

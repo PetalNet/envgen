@@ -35,6 +35,8 @@ GROWTH_SETTINGS = {
     "woodland_deep_sward": 0.5,
     "woodland_clump_m": 1.5,
     "woodland_gap_gain": 0.6,
+    # Height over two of sward in a wood's shade: below the open range (0.425 to 0.75), above litter (0).
+    "shade_height_over_two": [0.30, 0.40],
 }
 
 # November campus JPEG proxies, not absolute albedo or measurements of the September build site.
@@ -183,6 +185,12 @@ def growth(
     shade = woodland(canopy, cell_m)
     sward = shade_sward(shade, canopy, cell_m, seed)
     support = support & sward
+    # Shade grass is short and thin. Its height is held in a band below any open turf, which is also how the
+    # ground's finish knows it from a lawn in the sun.
+    low, high = GROWTH_SETTINGS["height_range"]
+    shaded = 2 * (GROWTH_SETTINGS["shade_height_over_two"][0] + (height - low) / (high - low)
+                  * (GROWTH_SETTINGS["shade_height_over_two"][1] - GROWTH_SETTINGS["shade_height_over_two"][0]))
+    height = np.where(shade > 0, shaded, height)
     height = np.where(sward, height, 0.0)
     # Shade grass is fine and wispy, not a rank fringe.
     tall = tall * (1 - 0.7 * shade)

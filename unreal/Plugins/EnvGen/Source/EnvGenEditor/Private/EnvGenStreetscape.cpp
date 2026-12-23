@@ -100,6 +100,13 @@ namespace
 		// Lot dressing (streetscape.py lot_dressing): appearance priors for props, not measurements.
 		{TEXT("dumpster_green"), {FLinearColor(.025f, .09f, .045f), .55f, .3f, 0}},
 		{TEXT("rubber"), {FLinearColor(.018f, .018f, .019f), .9f, 0, 0}},
+		// Home dressing (streetscape.py home_dressing): appearance priors, not measurements.
+		{TEXT("bin_green"), {FLinearColor(.02f, .075f, .035f), .5f, 0, 0}},
+		{TEXT("bin_blue"), {FLinearColor(.015f, .05f, .16f), .5f, 0, 0}},
+		{TEXT("bin_grey"), {FLinearColor(.05f, .052f, .055f), .5f, 0, 0}},
+		{TEXT("plastic_white"), {FLinearColor(.72f, .72f, .70f), .45f, 0, 0}},
+		{TEXT("mailbox_red"), {FLinearColor(.45f, .02f, .02f), .45f, .2f, 0}},
+		{TEXT("bike_frame"), {FLinearColor(.03f, .09f, .22f), .35f, .6f, 0}},
 	};
 
 	// Paved finishes whose meshes may carry a per-vertex photo tint (streetscape.py TINT_MATERIALS).
