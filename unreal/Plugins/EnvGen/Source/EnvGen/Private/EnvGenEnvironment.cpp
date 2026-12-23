@@ -228,6 +228,10 @@ void AEnvGenEnvironment::Apply()
 		const auto Ramp = [](double X, double From, double To) { return FMath::Clamp((X - From) / (To - From), 0.0, 1.0); };
 		Set(TEXT("Leaf"), float(Ramp(Day, 85 + Shift, 125 + Shift) * (1.0 - Ramp(Day, 288 - Shift, 325 - Shift))));
 		Set(TEXT("Autumn"), float(Ramp(Day, 268 - Shift, 300 - Shift)));
+		// Grass and low growth go to straw after the hard frosts and green up again in spring, more so the
+		// further from the equator.
+		const double Asleep = Day < 180 ? 1.0 - Ramp(Day, 70 + Shift, 110 + Shift) : Ramp(Day, 305 - Shift, 345 - Shift);
+		Set(TEXT("Dormant"), float(Asleep * 0.85 * Ramp(FMath::Abs(LatitudeDeg), 28, 40)));
 		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
 		Set(TEXT("Snow"), Conditions.Snow);
 		Set(TEXT("Rainfall"), Conditions.Rain);

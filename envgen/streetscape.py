@@ -51,6 +51,7 @@ DEFAULTS = {
     "dumpster": {},
     "pallet": {"stack": 1},
     "mailbox": {}, "wheelie_bin": {"colour": "bin_green"}, "garden_table": {}, "garden_chair": {}, "bicycle": {},
+    "car": {"colour": "car_silver", "tall": False},
 }
 GEOMETRY = {
     "decal": {"image", "bounds_m"},
@@ -72,6 +73,7 @@ GEOMETRY = {
     "garden_table": {"point", "heading_deg"},
     "garden_chair": {"point", "heading_deg"},
     "bicycle": {"point", "heading_deg"},
+    "car": {"point", "heading_deg", "colour", "tall"},
 }
 # How a feature was placed: from evidence (the default), by a placement rule, or invented as clutter. Rule and
 # invented features are tagged in the output so they can be told apart and left out.
@@ -540,6 +542,42 @@ def _prop(f, meshes, priors):
             rod("bike_frame", a, b, 0.017)
         block("rubber", (-0.24, 0, 0.9), (0.24, 0.13, 0.05))
         rod("lamp_dark", (0.33, -0.24, 0.99), (0.33, 0.24, 0.99), 0.013)
+    elif kind == "car":
+        # A parked car along local x, nose at +x: a body, a glasshouse, a roof and four wheels. A generic shape with
+        # no make; `tall` stands it up into a van or utility.
+        lift = 1.28 if f["tall"] else 1.0
+
+        def loft(material, profile, half_width):
+            """Extrude a convex side profile (x, z) across the car, every face turned outward."""
+            n = len(profile)
+            local = [(x, y, z) for y in (-half_width, half_width) for x, z in profile]
+            faces = [(0, i, i + 1) for i in range(1, n - 1)] + [(n, n + i, n + i + 1) for i in range(1, n - 1)]
+            for i in range(n):
+                j = (i + 1) % n
+                faces += [(i, j, n + j), (i, n + j, n + i)]
+            middle = np.mean(local, axis=0)
+            turned = []
+            for a, b, c in faces:
+                pa, pb, pc = (np.array(local[k]) for k in (a, b, c))
+                out = np.cross(pb - pa, pc - pa) @ (pa + pb + pc - 3 * middle)
+                turned.append((a, b, c) if out >= 0 else (a, c, b))
+            mesh(material).add([t(*v) for v in local], turned)
+
+        sill, belt = 0.34, 0.34 + 0.50 * lift
+        loft(f["colour"], [(-2.22, sill), (2.22, sill), (2.25, sill + 0.28), (2.12, belt - 0.12), (1.0, belt), (-1.6, belt + 0.03),
+                           (-2.2, belt - 0.05), (-2.25, sill + 0.25)], 0.88)
+        top = belt + 0.50 * lift
+        back = -2.05 if f["tall"] else -1.62
+        loft("car_glass", [(0.95, belt - 0.01), (0.38, top), (back + 0.5 * (not f["tall"]) + 0.08, top), (back, belt + 0.02)], 0.78)
+        loft(f["colour"], [(0.42, top - 0.01), (0.36, top + 0.045), (back + 0.5 * (not f["tall"]) + 0.1, top + 0.045),
+                           (back + 0.5 * (not f["tall"]) + 0.04, top - 0.01)], 0.76)
+        block("rubber", (0, 0, 0.27), (4.2, 1.66, 0.16))
+        for x in (-1.38, 1.42):
+            for y in (-0.9, 0.9):
+                rod("rubber", (x, y, 0.33), (x, y - math.copysign(0.24, y), 0.33), 0.33)
+                rod("car_trim", (x, y + math.copysign(0.005, y), 0.33), (x, y - math.copysign(0.02, y), 0.33), 0.19)
+        block("car_trim", (2.25, 0, sill + 0.12), (0.04, 1.5, 0.1))
+        block("car_trim", (-2.25, 0, sill + 0.12), (0.04, 1.5, 0.1))
     meshes.extend(m.data for m in made.values())
 
 
@@ -738,7 +776,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 2
+DRESSING_VERSION = 3
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -847,12 +885,25 @@ def _heading(vector):
     return round(math.degrees(math.atan2(vector[1], vector[0])), 3)
 
 
+CAR_STALL_SHARE = 0.3
+CAR_STALL_SETBACK_M = 2.9
+# Roughly how the cars on a street are painted. Priors for invented cars, not a record of any.
+CAR_COLOURS = (("car_white", 0.25), ("car_black", 0.2), ("car_grey", 0.2), ("car_silver", 0.15), ("car_blue", 0.1), ("car_red", 0.1))
+CAR_TALL_SHARE = 0.4
+
+
+def _car_look(rng):
+    names, weights = zip(*CAR_COLOURS)
+    return {"colour": names[int(rng.choice(len(names), p=weights))], "tall": bool(rng.random() < CAR_TALL_SHARE)}
+
+
 def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORIGINS):
     """Props for flat parking lots, each tagged with its origin.
 
     evidence: lot poles from a measured shadow or a mapped lamp, wheel stops in stalls between painted lines.
     rule: poles on a grid in large lots and a wheel stop in every head-in stall along a lot's edges.
-    invented: a dumpster with pallets in large lots; not evidence of anything. No level places vehicles.
+    invented: a dumpster with pallets in large lots and a car in a share of the stalls; not evidence of anything.
+    No car is placed where the photo showed one.
     """
     features = []
 
@@ -897,6 +948,15 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
                         point=stop.round(3).tolist(), heading_deg=_heading((-into[1], into[0])))
         if "invented" not in origins:
             continue
+        # A share of the stalls has a car standing in it: more in a small lot than a big one, never a car seen in
+        # the photo, and each one's colour and build drawn from where it stands.
+        for stop, into in stalls:
+            rng = np.random.default_rng([int(round(stop[0] * 10)) & 0xFFFFFF, int(round(stop[1] * 10)) & 0xFFFFFF])
+            spot = stop - into * CAR_STALL_SETBACK_M
+            if rng.random() < CAR_STALL_SHARE and lot.contains(shapely.Point(spot - into * 2.3)):
+                add("car", "invented", "invented: a parked car in a stall; no vehicle was observed here", 0.0,
+                    point=spot.round(3).tolist(), heading_deg=_heading(into if rng.random() < 0.85 else -into),
+                    **_car_look(rng))
         if lot.area >= MIN_CLUTTER_LOT_M2:
             centre = np.asarray(lot.centroid.coords[0])
             corner = max((np.asarray(c) for c in lot.exterior.coords), key=lambda c: np.linalg.norm(c - centre))
@@ -918,9 +978,9 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
     return [_feature(f, tile)[0] for f in features if all(abs(c) <= half for c in f["point"])]
 
 
-HOME_DRESSING_VERSION = 1
+HOME_DRESSING_VERSION = 2
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
-HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12}
+HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0
 
 
@@ -992,6 +1052,17 @@ def home_dressing(buildings, features, tile, seed: int = 0):
                 for x, y, look in ((0, 0.95, 180), (0, -0.95, 0), (1.25, 0, 90), (-1.25, 0, 270))[:int(rng.integers(2, 5))]:
                     dx, dy, _ = t(x, y, 0)
                     add("garden_chair", home, "a garden chair at the table", table + (dx, dy), turn + look + rng.uniform(-15, 15))
+        if draw["car"] and kerb is not None:
+            # On the drive: between the house and the road, off to one side, nose to the house or to the road.
+            room = float(np.hypot(*(kerb - centre))) - depth
+            if room >= 7.5:
+                spot = centre + forward * (depth + min(room - 3.6, rng.uniform(3.2, 5.0))) - side * rng.uniform(0.2, 0.7) * width
+                before = len(out)
+                add("car", home, "a car parked on the drive", spot, facing + (180 if rng.random() < 0.7 else 0) + rng.uniform(-3, 3),
+                    **_car_look(rng))
+                if len(out) > before and any(len(walls.query(shapely.Point(spot + forward * d), predicate="intersects"))
+                                             for d in (-2.3, 2.3)):
+                    out.pop()
         if draw["bicycle"]:
             add("bicycle", home, "a bicycle against a side wall", centre - side * (width + 0.45) + forward * rng.uniform(-0.5, 0.5) * depth,
                 facing + rng.uniform(-4, 4))

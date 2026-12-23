@@ -107,6 +107,15 @@ namespace
 		{TEXT("plastic_white"), {FLinearColor(.72f, .72f, .70f), .45f, 0, 0}},
 		{TEXT("mailbox_red"), {FLinearColor(.45f, .02f, .02f), .45f, .2f, 0}},
 		{TEXT("bike_frame"), {FLinearColor(.03f, .09f, .22f), .35f, .6f, 0}},
+		// Invented parked cars (streetscape.py CAR_COLOURS): paint, glass and trim priors.
+		{TEXT("car_white"), {FLinearColor(.78f, .78f, .76f), .22f, .3f, 0}},
+		{TEXT("car_black"), {FLinearColor(.012f, .012f, .014f), .18f, .5f, 0}},
+		{TEXT("car_grey"), {FLinearColor(.11f, .115f, .12f), .2f, .7f, 0}},
+		{TEXT("car_silver"), {FLinearColor(.42f, .43f, .44f), .2f, .85f, 0}},
+		{TEXT("car_blue"), {FLinearColor(.02f, .06f, .2f), .2f, .6f, 0}},
+		{TEXT("car_red"), {FLinearColor(.33f, .015f, .02f), .2f, .5f, 0}},
+		{TEXT("car_glass"), {FLinearColor(.012f, .016f, .02f), .06f, .9f, 0}},
+		{TEXT("car_trim"), {FLinearColor(.09f, .09f, .095f), .3f, .9f, 0}},
 	};
 
 	// Paved finishes whose meshes may carry a per-vertex photo tint (streetscape.py TINT_MATERIALS).

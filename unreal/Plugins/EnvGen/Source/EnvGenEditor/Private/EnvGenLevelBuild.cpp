@@ -2560,6 +2560,35 @@ return float4(dx,dy);
 				Applied->Alpha.Connect(0, Covered);
 				LayerBase = Applied;
 			}
+			if (Layer.Name == PavedLayer)
+			{
+				// Asphalt and concrete are close to grey whatever cast the aerial photo has, and no lot is one even
+				// tone: it is laid and patched in slabs several metres across, worn pale where wheels run, and
+				// stained dark in spots where cars stand.
+				UMaterialExpressionCustom* Worn = Node<UMaterialExpressionCustom>(Material, -350, Y - 100);
+				Worn->OutputType = CMOT_Float3;
+				Worn->Inputs.Empty();
+				for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Base"), LayerBase),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
+				{
+					FCustomInput& Input = Worn->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Pair.Key;
+					Input.Input.Connect(0, Pair.Value);
+				}
+				Worn->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(91.7,247.3)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float luma=dot(Base,float3(0.2126,0.7152,0.0722));
+float3 grey=lerp(float3(luma,luma,luma),Base,0.25)*float3(1.0,1.0,1.03);
+float2 slab=floor(Here.xy/float2(730.0,1140.0)+float2(H(floor(Here.yy/1140.0)),0));
+float laid=H(slab)-0.5;
+float wear; VN(Here.xy/260.0,wear);
+float spot; VN(Here.xy/37.0,spot);
+float stain=smoothstep(0.80,0.95,spot)*smoothstep(0.45,0.7,wear);
+#undef VN
+#undef H
+return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain);)");
+				LayerBase = Worn;
+			}
 			Albedo->A.Connect(0, LayerBase);
 			Albedo->B.Connect(0, DetailAmount);
 			UMaterialExpression* SurfaceAlbedo = Albedo;
