@@ -19,7 +19,11 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Common/UdpSocketBuilder.h"
+#include "Interfaces/IPv4/IPv4Endpoint.h"
 #include "Misc/Parse.h"
+#include "SocketSubsystem.h"
+#include "Sockets.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -351,6 +355,47 @@ void AEnvGenEnvironment::BeginPlay()
 	{
 		SetFromText(Initial.Replace(TEXT(","), TEXT(" ")));
 	}
+	// A program outside the game (a flight script, a test harness) changes the conditions by sending the same
+	// words to this port: "time=18 rain=0.8". Loopback only: nothing off this machine can reach it.
+	int32 Port = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("EnvGenControl="), Port) && Port > 0 && Port < 65536)
+	{
+		ControlSocket = FUdpSocketBuilder(TEXT("EnvGenControl")).AsNonBlocking().AsReusable()
+			.BoundToEndpoint(FIPv4Endpoint(FIPv4Address(127, 0, 0, 1), uint16(Port))).WithReceiveBufferSize(1 << 16).Build();
+		UE_LOG(LogTemp, Display, TEXT("EnvGen: %s conditions on UDP 127.0.0.1:%d"), ControlSocket ? TEXT("taking") : TEXT("could not open a socket for"), Port);
+	}
+}
+
+void AEnvGenEnvironment::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (ControlSocket)
+	{
+		ControlSocket->Close();
+		ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(ControlSocket);
+		ControlSocket = nullptr;
+	}
+	Super::EndPlay(Reason);
+}
+
+void AEnvGenEnvironment::ReadControlPort()
+{
+	uint32 Waiting = 0;
+	uint8 Bytes[1024];
+	const TSharedRef<FInternetAddr> Sender = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr();
+	while (ControlSocket->HasPendingData(Waiting))
+	{
+		int32 Read = 0;
+		if (!ControlSocket->RecvFrom(Bytes, sizeof(Bytes) - 1, Read, *Sender) || Read <= 0)
+		{
+			break;
+		}
+		Bytes[Read] = 0;
+		const FString Unknown = SetFromText(FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes))).Replace(TEXT(","), TEXT(" ")));
+		// The sender hears what was not understood, or "ok".
+		const FTCHARToUTF8 Reply(Unknown.IsEmpty() ? TEXT("ok") : *(TEXT("unknown: ") + Unknown));
+		int32 Sent = 0;
+		ControlSocket->SendTo(reinterpret_cast<const uint8*>(Reply.Get()), Reply.Length(), Sent, *Sender);
+	}
 }
 
 void AEnvGenEnvironment::Tick(float DeltaSeconds)
@@ -359,6 +404,10 @@ void AEnvGenEnvironment::Tick(float DeltaSeconds)
 	if (!ConditionsFile.IsEmpty())
 	{
 		ReadConditionsFile();
+	}
+	if (ControlSocket)
+	{
+		ReadControlPort();
 	}
 }
 

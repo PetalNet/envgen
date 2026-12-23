@@ -132,9 +132,14 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
 	void ReadConditionsFile();
+	void ReadControlPort();
+
+	/** Listens on this machine only for conditions sent as text, when the game is started with -EnvGenControl=PORT. */
+	class FSocket* ControlSocket = nullptr;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> CloudMaterial;
