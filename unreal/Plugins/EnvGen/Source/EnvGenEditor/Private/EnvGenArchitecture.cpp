@@ -373,6 +373,12 @@ void FStyle::AddDetails(const TArray<TArray<FVector2D>>& Rings, double RoofZ, co
 				Box(World(Middle, Eave+ParapetM*50)-Out*11, Tangent, Out, FVector(Length*100, 22, ParapetM*100), Wall, Emit);
 				Box(World(Middle, Eave+ParapetM*100+3)-Out*11, Tangent, Out, FVector(Length*100+10, 30, 6), DarkMetal, Emit);
 			}
+			// A wall stands on a foundation: a level concrete course a little proud of it, as deep as the ground falls.
+			{
+				const double GroundA = Ground(A.X, A.Y), GroundB = Ground(B.X, B.Y), GroundM = Ground(Middle.X, Middle.Y);
+				const double Low = FMath::Min3(GroundA, GroundB, GroundM)-25, High = FMath::Max3(GroundA, GroundB, GroundM)+28;
+				Box(World(Middle, (Low+High)*0.5)+Out*2, Tangent, Out, FVector(Length*100+8, 9, High-Low), ConcreteColour, Emit);
+			}
 			const auto EntranceTop = WallOffsetM(Middle, Direction, 1.1);
 			const bool bEntrance = RingIndex == 0 && Edge == EntranceEdge && Length > 3
 				&& EntranceTop.IsSet() && RoofZ+EntranceTop.GetValue()*100-Ground(Middle.X, Middle.Y) > 260;
