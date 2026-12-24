@@ -117,7 +117,7 @@ namespace
 	// so a wider cut leaves a band of bare grass-coloured ground between the last blade and the paving.
 	constexpr float EdgeSharpness = 0.04f;
 	constexpr float ReliefInfluence = 0.08f;
-	constexpr float EdgeUnderBlades = 0.09f;
+	constexpr float EdgeUnderBlades = 0.22f;
 	// How far a traced surface point may sit from the height the manifest says it should have.
 	constexpr double SurfaceToleranceCm = 5.0;
 	// The engine merges Landscape edit layers over several frames after an import.
