@@ -274,6 +274,9 @@ void AEnvGenEnvironment::Apply()
 		// further from the equator.
 		const double Asleep = Day < 180 ? 1.0 - Ramp(Day, 70 + Shift, 110 + Shift) : Ramp(Day, 305 - Shift, 345 - Shift);
 		Set(TEXT("Dormant"), float(Asleep * 0.85 * Ramp(FMath::Abs(LatitudeDeg), 28, 40)));
+		// In between it grows: fullest in late spring, held back a little by high summer, picking up into autumn.
+		const double Heat = Ramp(Day, 190 + Shift, 215 + Shift) * (1.0 - Ramp(Day, 245 - Shift, 270 - Shift));
+		Set(TEXT("Lush"), float((1.0 - Asleep) * (1.0 - 0.35 * Heat) * (1.0 - Ramp(Day, 290 - Shift, 335 - Shift))));
 		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
 		Set(TEXT("Snow"), Conditions.Snow);
 		Set(TEXT("Rainfall"), Conditions.Rain);
