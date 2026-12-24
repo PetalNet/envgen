@@ -95,6 +95,53 @@ use only, and records that in the package. `--distributable` restricts it to sou
 To use one in a project, copy `Content/EnvGen` into the project's `Content` and `Plugins/EnvGen` into its `Plugins`,
 and open the map named in `environment.json`.
 
+## Flying in one: `envgen flight`
+
+A flight simulator that drives its vehicles through [Project AirSim](https://github.com/iamaisim/ProjectAirSim)
+needs a packaged game with the map and that plugin compiled together. `envgen flight NAME` makes one from a library
+entry:
+
+```
+envgen flight NAME --projectairsim C:\src\ProjectAirSim
+```
+
+```
+<library>/<name>/flight/
+    flight.json     what to start, the home point, where a vehicle can stand, the Project AirSim commit
+    Windows/        the packaged game (about 2 GB for a one-tile map)
+```
+
+The Project AirSim checkout must already have its simulation libraries built for the same engine: in an
+`x64 Native Tools` prompt, or any prompt with the Visual Studio 2022 build tools installed, set `UE_ROOT` to the
+engine and run `build.cmd simlibs_release` there once. Project AirSim supports Unreal 5.8 from late 2026; its
+long-term-support line is 5.2, which cannot open these maps. The first packaging takes ten to fifteen minutes, wants 32 GB of
+memory, and leaves about 11 GB of compiled modules in `<home>/flight`, which later packagings reuse; keep 20 GB
+free, because a cook that runs out of disk fails with errors about `oplog` rather than about space.
+
+`flight.json` gives the map's origin as the home point and an open, level spot near the middle as the place to set
+a vehicle down (`spawn` in `environment.json`, found from the heightmap, the trees and the building footprints).
+The level's own game mode is replaced by the simulator's on the command line, so the same level still walks in the
+host project.
+
+With the MRR simulation launcher (the `envgen` branch of `PetalNet/simulation`):
+
+```
+set MRRSIM_ENVIRONMENTS=<library>             (or: mrrsim env add <library>\<name>)
+mrrsim env use <name>
+mrrsim images build script --env <name>       (once: the Python client that matches the build)
+mrrsim up
+```
+
+The packaged game takes live conditions on a local UDP port (`-EnvGenControl=PORT`, 8998 in `flight.json`,
+loopback only): send `time=18.5 rain=0.8 day=295` and it answers `ok`, or `unknown: ...` for words it does not
+know. The words are those of the `envgen.Set` console command. `shot=NAME` saves the window's picture to
+`Saved/Screenshots/EnvGen/NAME.png` beside the game. The launcher's `mrrsim weather rain=0.8` and a
+flight script's `mrrsim_world.World().set(rain=0.8)` both use it.
+
+Checked on Unreal 5.8.4 with Project AirSim `6f61661`: ArduPilot SITL took off, hovered and landed in a one-tile
+map. Not yet checked: maps of many tiles, frame rate with cameras streaming, and the weather actor's controls from
+a flight script.
+
 ## Site files are private
 
 A site file holds a real boundary and its coordinates. Keep site files, build outputs and logs that

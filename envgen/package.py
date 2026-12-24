@@ -34,7 +34,7 @@ def attribution(sources: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def environment(name: str, manifest: dict, receipt: dict, engine: str) -> dict:
+def environment(name: str, manifest: dict, receipt: dict, engine: str, spawn: dict | None = None) -> dict:
     tile = manifest["tile"] if "tile" in manifest else {}
     sources = {
         role: {key: source[key] for key in ("license", "date", "attribution", "license_url", "internal_only", "license_conflict")
@@ -50,6 +50,8 @@ def environment(name: str, manifest: dict, receipt: dict, engine: str) -> dict:
         "content": "Content/EnvGen",
         "plugin": "Plugins/EnvGen",
         "georeference": manifest["georeference"],
+        # An open, level spot near the middle where a vehicle can be set down, and the ground's height there.
+        "spawn": spawn,
         "tile": tile,
         "landscape": {key: manifest["landscape"][key] for key in ("vertices", "min_m", "max_m")
                       if key in manifest.get("landscape", {})},
@@ -62,6 +64,15 @@ def environment(name: str, manifest: dict, receipt: dict, engine: str) -> dict:
         "sources": sources,
         "checks": {key: receipt.get(key) for key in ("succeeded", "ground_trace", "materials") if key in receipt},
     }
+
+
+def _spawn(job, manifest: dict) -> dict | None:
+    from . import views
+
+    try:
+        return views.spawn_point(manifest, Path(job.build_json).parent)
+    except (KeyError, OSError, ValueError):
+        return None  # a map of many tiles keeps its heights per tile; its middle is not looked up here
 
 
 def write_package(job, target: Path, manifest: dict, engine_root: Path) -> Path:
@@ -84,7 +95,7 @@ def write_package(job, target: Path, manifest: dict, engine_root: Path) -> Path:
     (staging / "receipt.json").write_text(json.dumps(receipt, indent="\t") + "\n")
     (staging / "ATTRIBUTION.txt").write_text(attribution(manifest["sources"]), encoding="utf-8")
     (staging / "environment.json").write_text(
-        json.dumps(environment(job.name, manifest, receipt, engine_root.name), indent="\t") + "\n")
+        json.dumps(environment(job.name, manifest, receipt, engine_root.name, _spawn(job, manifest)), indent="\t") + "\n")
     if target.exists():
         shutil.rmtree(target)
     staging.rename(target)

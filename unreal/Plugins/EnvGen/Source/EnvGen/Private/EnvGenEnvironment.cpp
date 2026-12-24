@@ -19,7 +19,13 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Common/UdpSocketBuilder.h"
+#include "Interfaces/IPv4/IPv4Endpoint.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
+#include "SocketSubsystem.h"
+#include "Sockets.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -228,6 +234,10 @@ void AEnvGenEnvironment::Apply()
 		const auto Ramp = [](double X, double From, double To) { return FMath::Clamp((X - From) / (To - From), 0.0, 1.0); };
 		Set(TEXT("Leaf"), float(Ramp(Day, 85 + Shift, 125 + Shift) * (1.0 - Ramp(Day, 288 - Shift, 325 - Shift))));
 		Set(TEXT("Autumn"), float(Ramp(Day, 268 - Shift, 300 - Shift)));
+		// Grass and low growth go to straw after the hard frosts and green up again in spring, more so the
+		// further from the equator.
+		const double Asleep = Day < 180 ? 1.0 - Ramp(Day, 70 + Shift, 110 + Shift) : Ramp(Day, 305 - Shift, 345 - Shift);
+		Set(TEXT("Dormant"), float(Asleep * 0.85 * Ramp(FMath::Abs(LatitudeDeg), 28, 40)));
 		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
 		Set(TEXT("Snow"), Conditions.Snow);
 		Set(TEXT("Rainfall"), Conditions.Rain);
@@ -347,6 +357,67 @@ void AEnvGenEnvironment::BeginPlay()
 	{
 		SetFromText(Initial.Replace(TEXT(","), TEXT(" ")));
 	}
+	// A program outside the game (a flight script, a test harness) changes the conditions by sending the same
+	// words to this port: "time=18 rain=0.8". Loopback only: nothing off this machine can reach it.
+	int32 Port = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("EnvGenControl="), Port) && Port > 0 && Port < 65536)
+	{
+		ControlSocket = FUdpSocketBuilder(TEXT("EnvGenControl")).AsNonBlocking().AsReusable()
+			.BoundToEndpoint(FIPv4Endpoint(FIPv4Address(127, 0, 0, 1), uint16(Port))).WithReceiveBufferSize(1 << 16).Build();
+		UE_LOG(LogTemp, Display, TEXT("EnvGen: %s conditions on UDP 127.0.0.1:%d"), ControlSocket ? TEXT("taking") : TEXT("could not open a socket for"), Port);
+	}
+}
+
+void AEnvGenEnvironment::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (ControlSocket)
+	{
+		ControlSocket->Close();
+		ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(ControlSocket);
+		ControlSocket = nullptr;
+	}
+	Super::EndPlay(Reason);
+}
+
+void AEnvGenEnvironment::ReadControlPort()
+{
+	uint32 Waiting = 0;
+	uint8 Bytes[1024];
+	const TSharedRef<FInternetAddr> Sender = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->CreateInternetAddr();
+	while (ControlSocket->HasPendingData(Waiting))
+	{
+		int32 Read = 0;
+		if (!ControlSocket->RecvFrom(Bytes, sizeof(Bytes) - 1, Read, *Sender) || Read <= 0)
+		{
+			break;
+		}
+		Bytes[Read] = 0;
+		FString Words = FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes))).Replace(TEXT(","), TEXT(" "));
+		// "shot=NAME" saves what the game window shows to Saved/Screenshots/EnvGen/NAME.png; the name is kept to
+		// letters, digits, - and _ so that nothing can be written anywhere else.
+		FString Shot;
+		if (FParse::Value(*Words, TEXT("shot="), Shot))
+		{
+			Words.ReplaceInline(*(TEXT("shot=") + Shot), TEXT(""));
+			FString Name;
+			for (const TCHAR Letter : Shot)
+			{
+				if (FChar::IsAlnum(Letter) || Letter == TEXT('-') || Letter == TEXT('_'))
+				{
+					Name.AppendChar(Letter);
+				}
+			}
+			if (!Name.IsEmpty())
+			{
+				FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/EnvGen") / Name.Left(64) + TEXT(".png"), false, false);
+			}
+		}
+		const FString Unknown = SetFromText(Words);
+		// The sender hears what was not understood, or "ok".
+		const FTCHARToUTF8 Reply(Unknown.IsEmpty() ? TEXT("ok") : *(TEXT("unknown: ") + Unknown));
+		int32 Sent = 0;
+		ControlSocket->SendTo(reinterpret_cast<const uint8*>(Reply.Get()), Reply.Length(), Sent, *Sender);
+	}
 }
 
 void AEnvGenEnvironment::Tick(float DeltaSeconds)
@@ -355,6 +426,10 @@ void AEnvGenEnvironment::Tick(float DeltaSeconds)
 	if (!ConditionsFile.IsEmpty())
 	{
 		ReadConditionsFile();
+	}
+	if (ControlSocket)
+	{
+		ReadControlPort();
 	}
 }
 

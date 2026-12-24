@@ -94,7 +94,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Exposure")
 	bool bExposureFollowsLight = true;
 
-	/** Scalars written for materials: Season, Leaf, Autumn, Wetness, Snow, Rainfall, Snowfall, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
+	/** Scalars written for materials: Season, Leaf, Autumn, Dormant, Wetness, Snow, Rainfall, Snowfall, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
 	UPROPERTY(EditAnywhere, Category = "Materials")
 	TObjectPtr<UMaterialParameterCollection> Parameters;
 
@@ -132,9 +132,14 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
 	void ReadConditionsFile();
+	void ReadControlPort();
+
+	/** Listens on this machine only for conditions sent as text, when the game is started with -EnvGenControl=PORT. */
+	class FSocket* ControlSocket = nullptr;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> CloudMaterial;

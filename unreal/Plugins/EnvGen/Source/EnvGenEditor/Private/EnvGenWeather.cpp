@@ -30,7 +30,7 @@ namespace
 	const TCHAR* CollectionPath = TEXT("/Game/EnvGen/Shared/MPC_Conditions");
 	// What AEnvGenEnvironment writes. Defaults are a dry summer day with no wind.
 	const TPair<const TCHAR*, float> Scalars[] = {
-		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
+		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Dormant"), 0.f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
 		{TEXT("WindDirX"), 1.f}, {TEXT("WindDirY"), 0.f}, {TEXT("Daylight"), 1.f}};
 }
 
@@ -131,6 +131,7 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
 			}
 			const TPair<const TCHAR*, UMaterialExpression*> Others[] = {
 				{TEXT("Wet"), Scalar(TEXT("Wetness"), 200)}, {TEXT("Snow"), Scalar(TEXT("Snow"), 300)},
+				{TEXT("Dormant"), Scalar(TEXT("Dormant"), 350)},
 				{TEXT("N"), Make(UMaterialExpressionVertexNormalWS::StaticClass(), 400)},
 				{TEXT("Here"), Make(UMaterialExpressionWorldPosition::StaticClass(), 500)}};
 			for (const auto& Other : Others)
@@ -142,18 +143,38 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
 			FCustomOutput& Gloss = Weather->AdditionalOutputs.AddDefaulted_GetRef();
 			Gloss.OutputName = TEXT("WeatherRough");
 			Gloss.OutputType = CMOT_Float1;
-			// Wet: a porous surface darkens and its water film is smooth. Snow: lies on what faces up, in drifts
-			// a few metres across that close as it deepens.
-			Weather->Code = TEXT(R"(float3 colour=Albedo.rgb*lerp(1.0,0.62,Wet);
+			// Ground and the plants on it go dormant in winter; a grass blade holds no puddle.
+			const FString Name = Material->GetName();
+			const bool bBlade = Name.StartsWith(TEXT("M_GrassBlade"));
+			const bool bLiving = bBlade || Name == TEXT("M_Ground") || Name == TEXT("M_FarGround") || Name == TEXT("M_Surround")
+				|| Name == TEXT("M_Context") || Name == TEXT("M_Horizon");
+			// Dormant: what is green turns to straw, in patches, a little of the green holding on. Wet: a porous
+			// surface darkens and its water film is smooth, and where the surface is level water stands in pools a
+			// metre or three across that spread as it gets wetter. Snow: lies on what faces up, in drifts a few
+			// metres across that close as it deepens.
+			Weather->Code = FString(TEXT(R"(#define H(q) frac(sin(dot(q,float2(269.5,183.3)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float n; VN(Here.xy/420.0,n);
+float green=saturate((Albedo.g-max(Albedo.r,Albedo.b))/max(Albedo.g,1e-3)*5.0);
+float3 base=Albedo.rgb;
+float luma=dot(base,float3(0.3,0.6,0.1));
+float tuft; VN(Here.xy/160.0,tuft);
+base=lerp(base,luma*float3(1.50,1.20,0.66),LIVING*green*saturate(Dormant*(0.75+0.5*tuft)));
+float3 colour=base*lerp(1.0,0.62,Wet);
 float rough=Rough*lerp(1.0,0.42,Wet);
-float2 p=Here.xy/420.0; float2 i=floor(p), f=frac(p); f=f*f*(3-2*f);
-#define H(q) frac(sin(dot(q,float2(269.5,183.3)))*43758.5453)
-float n=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y);
+float a,b; VN(Here.xy/310.0,a); VN(Here.xy/83.0,b);
+float lie=a*0.72+b*0.28;
+float level=saturate((N.z-0.9925)*300.0);
+float cut=lerp(1.02,0.60,Wet);
+float pool=POOLS*level*(1-green)*smoothstep(cut,cut+0.035,lie)*step(0.02,Wet);
+colour=lerp(colour,colour*0.6,pool);
+rough=lerp(rough,0.03,pool);
+#undef VN
 #undef H
 float up=saturate(N.z*2.2-0.7);
 float cover=up*smoothstep(n*0.6,n*0.6+0.4,Snow-0.001);
 WeatherRough=lerp(rough,0.78,cover);
-return lerp(colour,float3(0.86,0.88,0.92),cover);)");
+return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bLiving ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("POOLS"), bBlade ? TEXT("0.0") : TEXT("1.0"));
 			Weather->RebuildOutputs();
 			Data->BaseColor.Connect(0, Weather);
 			Data->Roughness.Connect(1, Weather);

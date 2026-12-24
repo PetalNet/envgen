@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,10 +66,38 @@ def main(argv: list[str] | None = None) -> int:
     info_parser = commands.add_parser("info", help="print one environment's manifest")
     info_parser.add_argument("name")
     doctor_parser = commands.add_parser("doctor", help="check that this machine can build")
-    for library_parser in (list_parser, info_parser, doctor_parser):
+    flight_parser = commands.add_parser("flight", help="package an environment with Project AirSim, for a flight simulator")
+    flight_parser.add_argument("name")
+    flight_parser.add_argument("--projectairsim", type=Path, help="a Project AirSim checkout whose simulation libraries "
+                               "are built for this engine (default: ENVGEN_PROJECTAIRSIM)")
+    flight_parser.add_argument("--engine", help="Unreal Engine root (default: ENVGEN_ENGINE or the newest installed)")
+    flight_parser.add_argument("--configuration", choices=("Development", "Shipping"), default="Development")
+    for library_parser in (list_parser, info_parser, doctor_parser, flight_parser):
         library_parser.add_argument("--home", type=Path, help="work, cache and library root")
         library_parser.add_argument("--library", type=Path, help="where finished environments are")
     args = parser.parse_args(argv)
+
+    if args.command == "flight":
+        import os
+
+        from . import flight, pipeline
+
+        home = args.home or pipeline.default_home()
+        entry = (args.library or home / "library") / args.name
+        checkout = args.projectairsim or (Path(os.environ["ENVGEN_PROJECTAIRSIM"]) if os.environ.get("ENVGEN_PROJECTAIRSIM") else None)
+        if not (entry / "environment.json").is_file():
+            print(f"envgen: no environment named {args.name} in {entry.parent}", file=sys.stderr)
+            return 1
+        if checkout is None:
+            parser.error("flight needs --projectairsim (or ENVGEN_PROJECTAIRSIM): a built Project AirSim checkout")
+        try:
+            target = flight.package(entry, checkout, pipeline.find_engine(args.engine), home / "flight",
+                                    args.configuration)
+        except (FileNotFoundError, RuntimeError, subprocess.CalledProcessError) as error:
+            print(f"envgen: {error}", file=sys.stderr)
+            return 1
+        print(f"done: {target}\nchoose it in the simulator with: mrrsim env add \"{target}\"")
+        return 0
 
     if args.command in ("list", "info", "doctor"):
         from . import pipeline

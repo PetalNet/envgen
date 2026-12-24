@@ -61,6 +61,65 @@ def _spread(points: np.ndarray, count: int, rng: np.random.Generator) -> np.ndar
     return points[chosen]
 
 
+def _open_ground(reach: float, step: float, trees: np.ndarray, footprints: np.ndarray, clear_m: float = 15.0) -> np.ndarray:
+    """Open ground: places on a grid with no tree within `clear_m` and clear of every building's footprint."""
+    grid = np.array([(east, north) for east in np.arange(-reach, reach, step) for north in np.arange(-reach, reach, step)])
+    if len(trees) and len(grid):
+        from scipy.spatial import cKDTree
+
+        distance, _ = cKDTree(trees[:, :2]).query(grid)
+        grid = grid[distance > clear_m]
+    if len(footprints) and len(grid):
+        # A camera standing in a building photographs nothing: keep clear of every footprint.
+        for start in range(0, len(footprints), 500):
+            part = footprints[start:start + 500]
+            apart = np.hypot(grid[:, None, 0] - part[None, :, 0], grid[:, None, 1] - part[None, :, 1])
+            grid = grid[(apart > part[None, :, 3] + 3).all(axis=1)]
+    return grid
+
+
+SPAWN_REACH_M = 150.0
+SPAWN_LEVEL_M = 0.25
+
+
+def spawn_point(manifest: dict, build: Path) -> dict | None:
+    """Where a vehicle can be set down: the open, level spot nearest the middle of the map. Metres north and east
+    of the origin, and the ground's height above it there. None when the build has no usable heightmap or no such
+    spot within reach of the middle."""
+    from PIL import Image
+
+    landscape = manifest.get("landscape", {})
+    if not landscape.get("heightmap") or not (build / landscape["heightmap"]).is_file():
+        return None
+    heights = np.asarray(Image.open(build / landscape["heightmap"])).astype(np.float64)
+    # Unreal's landscape encoding: 128 steps to a unit of scale, centred on 32768. Columns run north, rows east.
+    up = ((heights - 32768.0) / 128.0 * landscape["scale"][2] + landscape["location_cm"][2]) / 100.0
+    quad = landscape["scale"][0] / 100.0
+    west, south = landscape["location_cm"][1] / 100.0, landscape["location_cm"][0] / 100.0
+    trees = np.empty((0, 4))
+    if manifest.get("trees", {}).get("file") and (build / manifest["trees"]["file"]).is_file():
+        table = json.loads((build / manifest["trees"]["file"]).read_text())
+        trees = np.array([row[:4] for row in table["trees"]], dtype=float).reshape(-1, 4)
+    footprints = np.empty((0, 4))
+    buildings = manifest.get("buildings", {}).get("file")
+    if buildings and (build / buildings).is_file():
+        records = json.loads((build / buildings).read_text())
+        records = records.get("buildings", records) if isinstance(records, dict) else records
+        footprints = np.array([(record["east_m"], record["north_m"], 0,
+                                max(math.hypot(x - record["east_m"], y - record["north_m"]) for x, y in record["rings"][0]))
+                               for record in records if record.get("rings")], dtype=float).reshape(-1, 4)
+    reach = min(SPAWN_REACH_M, manifest["tile"]["size_m"] / 2 - 30)
+    # Open and level first; in a wood or on a hillside, the best there is: a gap between trunks, a gentle slope.
+    for clear_m, level_m in ((15.0, SPAWN_LEVEL_M), (8.0, 0.6), (4.0, 1.5)):
+        grid = _open_ground(reach, 5.0, trees, footprints, clear_m)
+        for east, north in sorted(grid.tolist(), key=lambda spot: math.hypot(*spot)):
+            row, column = round((east - west) / quad), round((north - south) / quad)
+            around = up[max(row - 6, 0):row + 7, max(column - 6, 0):column + 7]
+            if around.size and np.ptp(around) <= level_m:
+                return {"north_m": round(north, 2), "east_m": round(east, 2), "up_m": round(float(up[row, column]), 2)}
+    return None
+
+
 def plan(manifest: dict, build: Path) -> list[dict]:
     side = manifest["tile"]["size_m"]
     half = side / 2
@@ -107,17 +166,7 @@ def plan(manifest: dict, build: Path) -> list[dict]:
                                              distance, bearing, EYE_M, 6))
                     break
 
-    # Open ground: places with no tree within 15 m, found on a coarse grid.
-    grid = np.array([(east, north) for east in np.arange(-reach, reach, 40.0) for north in np.arange(-reach, reach, 40.0)])
-    if len(trees):
-        from scipy.spatial import cKDTree
-
-        distance, _ = cKDTree(trees[:, :2]).query(grid)
-        grid = grid[distance > 15]
-    if len(footprints) and len(grid):
-        # A camera standing in a building photographs nothing: keep clear of every footprint.
-        apart = np.hypot(grid[:, None, 0] - footprints[None, :, 0], grid[:, None, 1] - footprints[None, :, 1])
-        grid = grid[(apart > footprints[None, :, 3] + 3).all(axis=1)]
+    grid = _open_ground(reach, 40.0, trees, footprints)
     for index, spot in enumerate(_spread(grid, 3, rng)):
         views.append(_view(f"eye-open-{index + 1}", "eye", spot[0], spot[1], EYE_M, 20 + 120 * index, -2))
         views.append(_view(f"close-ground-{index + 1}", "close", spot[0], spot[1], CLOSE_M, 20 + 120 * index, -18))
