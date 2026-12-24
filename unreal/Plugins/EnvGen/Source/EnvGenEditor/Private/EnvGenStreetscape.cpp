@@ -115,9 +115,10 @@ namespace
 		{TEXT("car_blue"), {FLinearColor(.02f, .06f, .2f), .2f, .6f, 0}},
 		{TEXT("car_red"), {FLinearColor(.33f, .015f, .02f), .2f, .5f, 0}},
 		{TEXT("car_glass"), {FLinearColor(.012f, .016f, .02f), .06f, .9f, 0}},
-		{TEXT("car_trim"), {FLinearColor(.09f, .09f, .095f), .3f, .9f, 0}},
+		{TEXT("car_trim"), {FLinearColor(.03f, .03f, .032f), .55f, 0, 0}},
+		{TEXT("car_wheel"), {FLinearColor(.16f, .16f, .17f), .4f, .6f, 0}},
 		{TEXT("car_light"), {FLinearColor(.75f, .76f, .74f), .12f, .4f, 0}},
-		{TEXT("car_tail"), {FLinearColor(.30f, .012f, .012f), .2f, .2f, 0}},
+		{TEXT("car_tail"), {FLinearColor(.16f, .004f, .004f), .15f, 0, 0}},
 	};
 
 	// Paved finishes whose meshes may carry a per-vertex photo tint (streetscape.py TINT_MATERIALS).
@@ -1498,6 +1499,7 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 		bool bCollision;
 		bool bAnchored;
 		FString Origin;
+		bool bSmooth = false;
 		FString MaterialKey() const
 		{
 			return FString::Printf(TEXT("%s|%s|%.17g|%.17g|%.17g|%.17g|%.17g|%.17g"),
@@ -1761,7 +1763,7 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 		}
 		if (Description.Triangles().Num() > 0) Pending.Add({MoveTemp(Description), Name, Image, Heading, StripeWidth,
 			bRegistered ? Bounds[2] - Bounds[0] : 0, bRegistered ? Bounds[3] - Bounds[1] : 0,
-			bRegistered ? Bounds[0] : 0, bRegistered ? Bounds[3] : 0, bCollision, bAnchored, Origin});
+			bRegistered ? Bounds[0] : 0, bRegistered ? Bounds[3] : 0, bCollision, bAnchored, Origin, bSmooth});
 	}
 	if (Pending.IsEmpty() && FeatureCount > 0 && !bLandscapeOnly)
 	{
@@ -1814,6 +1816,12 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 			// The default build writes generated lightmap UVs to channel 1, over the photo tint.
 			Mesh->SetNumSourceModels(1);
 			Mesh->GetSourceModel(0).BuildSettings.bGenerateLightmapUVs = false;
+		}
+		if (Item.bSmooth)
+		{
+			// Every corner is its own vertex here, so normals worked out again by the build would be flat.
+			Mesh->SetNumSourceModels(1);
+			Mesh->GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
 		}
 		UStaticMesh::FBuildMeshDescriptionsParams Params;
 		Params.bFastBuild = false;

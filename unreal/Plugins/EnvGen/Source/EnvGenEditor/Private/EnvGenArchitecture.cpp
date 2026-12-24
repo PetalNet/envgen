@@ -510,19 +510,34 @@ float2 uv = Metres.xy;
 float2 aa = max(fwidth(uv), 0.0005);
 float shade = 1;
 if (kind == 1) {
+    // A brick is 200 by 65 mm in a 10 mm joint; the joint is pale, and no two bricks fired quite alike.
     float row = floor(uv.y / 0.075);
-    float2 cell = float2(uv.x / 0.24 + fmod(row, 2) * 0.5, uv.y / 0.075);
-    float2 edge = min(frac(cell), 1-frac(cell)) * float2(0.24, 0.075);
-    float mortar = 1 - min(smoothstep(0.001, 0.004, edge.x), smoothstep(0.001, 0.003, edge.y));
+    float2 cell = float2(uv.x / 0.21 + fmod(abs(row), 2) * 0.5, uv.y / 0.075);
+    float2 edge = min(frac(cell), 1-frac(cell)) * float2(0.21, 0.075);
+    float mortar = 1 - min(smoothstep(0.005-aa.x, 0.005+aa.x, edge.x), smoothstep(0.005-aa.y, 0.005+aa.y, edge.y));
     float variation = frac(sin(dot(floor(cell), float2(127.1,311.7)))*43758.5453);
-    float fade = 1-smoothstep(0.02, 0.075, max(aa.x,aa.y));
-    colour = lerp(colour, lerp(colour*(0.85+variation*0.3), float3(0.32,0.30,0.26), mortar*0.55), fade);
+    float burnt = step(0.93, frac(variation*7.31));
+    float fade = 1-smoothstep(0.012, 0.05, max(aa.x,aa.y));
+    float3 joint = lerp(colour, float3(0.50,0.48,0.44), 0.75);
+    float3 fired = colour*(0.84+variation*0.30)*(1-0.3*burnt);
+    colour = lerp(lerp(colour, joint, 0.16), lerp(fired, joint, mortar), fade);
 } else if (kind == 2) {
     shade = 1+0.07*cos(6.2831853*uv.y/0.18)*(1-smoothstep(0.04,0.18,aa.y));
 } else if (kind == 4) {
     shade = 1+0.07*cos(6.2831853*uv.y/0.16)*(1-smoothstep(0.04,0.16,aa.y));
 } else if (kind == 5) {
     shade = 1+0.025*(cos(3.1415927*uv.x)+cos(3.1415927*uv.y))*(1-smoothstep(0.5,2,max(aa.x,aa.y)));
+}
+if (kind == 1 || kind == 2 || kind == 3) {
+    // Walls weather: rain splash and soil darken the foot of a wall, and no wall is one even tone along its length.
+    float2 q = uv*0.45; float2 i = floor(q), f = frac(q); f = f*f*(3-2*f);
+    #define WH(p) frac(sin(dot(p,float2(91.7,247.3)))*43758.5453)
+    float broad = lerp(lerp(WH(i),WH(i+float2(1,0)),f.x),lerp(WH(i+float2(0,1)),WH(i+float2(1,1)),f.x),f.y);
+    float along = uv.x*1.7; float ai = floor(along), af = frac(along); af = af*af*(3-2*af);
+    float streak = lerp(WH(float2(ai,3.0)),WH(float2(ai+1,3.0)),af);
+    #undef WH
+    float foot = 1-smoothstep(0.25, 0.25+0.6*streak+0.2, uv.y);
+    shade *= (0.95+0.10*broad)*(1-0.16*foot);
 }
 return colour*shade;
 )"));
