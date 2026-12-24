@@ -422,9 +422,9 @@ def test_survey_masks_drive_surface_and_growth_with_alpha_fallback_and_cached_ar
     assert Image.open(out / near["file"]).mode == "RGB"
     assert np.array_equal(np.asarray(Image.open(out / near["file"])), np.asarray(Image.open(out / colour["file"])))
     density = np.asarray(Image.open(out / manifest["turf"]["growth"]["file"]))[..., 0]
-    # Texel 49 is the first path-majority cell; tuft clearance keeps cell 48 empty too.
+    # Texel 49 is the first path-majority cell: grass stands up to it and not on it.
     survey_density = np.asarray(Image.open(out / "turf_growth.png"))[..., 0]
-    assert survey_density[47:50, 128].tolist() == [255, 0, 0]
+    assert survey_density[47:50, 128].tolist() == [255, 255, 0]
     assert density[128, 128] == 0 and density[252, 3] > 0
     assert density[106, 190] > 0
     again = build(site_path, out)

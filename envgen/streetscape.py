@@ -576,7 +576,9 @@ def _prop(f, meshes, priors):
             cabin = min(max((top - shoulder) / 0.35, 0.0), 1.0)
             rail = w * (0.86 + (0.74 - 0.86) * cabin)
             lamp_low, lamp_high = 0.54 + up, 0.68 + up
-            side = sorted({low + 0.2, min(lamp_low, shoulder - 0.08), min(lamp_high, shoulder - 0.04)})
+            # The lamps follow one strip of the shell, which narrows with the bonnet towards the nose.
+            strip = min(lamp_low, shoulder - 0.13)
+            side = (min(low + 0.2, strip - 0.03), strip, min(lamp_high, shoulder - 0.03))
             return ([(0.78 * w, low), (0.95 * w, low + 0.06)] + [(w, z) for z in side]
                     + [(0.985 * w, shoulder - 0.02), (0.95 * w, shoulder + 0.02),
                        (rail + 0.035, top - (0.03 + 0.045 * cabin)), (rail - 0.02, top - (0.012 + 0.013 * cabin)),
@@ -589,18 +591,17 @@ def _prop(f, meshes, priors):
         count = len(rings[0])
         side_band, glass_bands = len(section(0.0)) - 5, range(len(section(0.0)) - 3, len(section(0.0)) + 2)
 
-        def finish(x, band, at):
+        def finish(x, band):
             """What a patch of the shell is made of, by where it is."""
             mirrored = min(band, count - 2 - band)
-            y, z = abs(at[1]), at[2]
             if mirrored == side_band:
                 glazed = glass_back + 0.12 < x < glass_front - 0.1 and not any(a < x < b for a, b in pillars)
                 return "car_glass" if glazed and float(top_at(x)) - (0.96 + up) > 0.2 else paint
             if band in glass_bands or mirrored == side_band + 2:
                 return "car_glass" if roof_front < x < glass_front or glass_back < x < roof_back else paint
-            if x > 1.85 and 0.54 + up <= z <= 0.68 + up:
+            if mirrored == 3 and x > 1.85:
                 return "car_trim" if x > 2.24 else "car_light"
-            if -2.24 < x < -1.95 and 0.54 + up <= z <= 0.68 + up:
+            if mirrored == 3 and -2.24 < x < -1.95:
                 return "car_tail"
             if mirrored <= 1:
                 return "car_trim"
@@ -611,8 +612,7 @@ def _prop(f, meshes, priors):
         for r in range(len(rings) - 1):
             for band in range(count):
                 quad = [rings[r][band], rings[r][(band + 1) % count], rings[r + 1][(band + 1) % count], rings[r + 1][band]]
-                at = np.mean(quad, axis=0)
-                material = "rubber" if band == count - 1 else finish((xs[r] + xs[r + 1]) / 2, band, at)
+                material = "rubber" if band == count - 1 else finish((xs[r] + xs[r + 1]) / 2, band)
                 vertices, faces = parts.setdefault(material, ([], []))
                 for a, b, c in ((0, 1, 2), (0, 2, 3)):
                     pa, pb, pc = (np.array(quad[k]) for k in (a, b, c))
@@ -863,7 +863,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 9
+DRESSING_VERSION = 10
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1141,7 +1141,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 7
+HOME_DRESSING_VERSION = 8
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0

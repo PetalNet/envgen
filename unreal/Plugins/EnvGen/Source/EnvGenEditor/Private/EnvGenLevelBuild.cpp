@@ -1053,10 +1053,17 @@ namespace
 		Camera.InputName = TEXT("Eye");
 		Camera.Input.Connect(0, Eye);
 		// Close colour stays registered with the scan normal and relief. Offset cells hide distant repeats.
+		// A scan's own broad light and dark patches would come round again every repeat and read as ripples, so
+		// they are divided out: its last mip is its mean, three before that its patches. Counted from the end,
+		// because only the small mips are sure to be loaded.
 		Bomb->Code = TEXT(R"(
 float2 dx=ddx(UV), dy=ddy(UV);
+uint wide,high,levels; Scan.GetDimensions(0,wide,high,levels);
+float last=float(levels)-1;
+float3 mean=Texture2DSampleLevel(Scan,ScanSampler,UV,last).rgb;
+#define EVEN(p) (Texture2DSampleGrad(Scan,ScanSampler,p,dx,dy).rgb*mean/max(Texture2DSampleLevel(Scan,ScanSampler,p,max(last-3,0)).rgb,0.002))
 float blend=smoothstep(1500,3000,distance(Here,Eye));
-[branch] if(blend<=0) return Texture2DSampleGrad(Scan,ScanSampler,UV,dx,dy).rgb;
+[branch] if(blend<=0) return EVEN(UV);
 float2 skew = float2(UV.x + UV.y*0.57735027, UV.y*1.15470054);
 float2 cell = floor(skew), f = frac(skew);
 float2 a, b, c; float3 w;
@@ -1066,11 +1073,12 @@ float2 ha=frac(sin(float2(dot(a,float2(127.1,311.7)),dot(a,float2(269.5,183.3)))
 float2 hb=frac(sin(float2(dot(b,float2(127.1,311.7)),dot(b,float2(269.5,183.3))))*43758.5453);
 float2 hc=frac(sin(float2(dot(c,float2(127.1,311.7)),dot(c,float2(269.5,183.3))))*43758.5453);
 w *= w; w *= w; w /= max(dot(w,1),0.00001);
-float3 varied=Texture2DSampleGrad(Scan,ScanSampler,UV+ha,dx,dy).rgb*w.x
-     + Texture2DSampleGrad(Scan,ScanSampler,UV+hb,dx,dy).rgb*w.y
-     + Texture2DSampleGrad(Scan,ScanSampler,UV+hc,dx,dy).rgb*w.z;
+float3 varied=EVEN(UV+ha)*w.x
+     + EVEN(UV+hb)*w.y
+     + EVEN(UV+hc)*w.z;
 [branch] if(blend>=1) return varied;
-return lerp(Texture2DSampleGrad(Scan,ScanSampler,UV,dx,dy).rgb,varied,blend);
+return lerp(EVEN(UV),varied,blend);
+#undef EVEN
 )");
 		return Bomb;
 	}
@@ -2615,6 +2623,31 @@ float damp=(1-smoothstep(0.0,10.0,edge))*smoothstep(0.5,0.66,age)*broken*saturat
 #undef H
 return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain)*(1-0.05*damp)*lerp(1.0,lerp(0.55,0.3,sealed),crack);)");
 				LayerBase = Worn;
+			}
+			else if (Layer.Name == SoilLayer)
+			{
+				// Bare earth is damp in one place and dusty in the next, over metres and never twice the same.
+				UMaterialExpressionCustom* Uneven = Node<UMaterialExpressionCustom>(Material, -350, Y - 100);
+				Uneven->OutputType = CMOT_Float3;
+				Uneven->Inputs.Empty();
+				for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Base"), LayerBase),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
+				{
+					FCustomInput& Input = Uneven->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Pair.Key;
+					Input.Input.Connect(0, Pair.Value);
+				}
+				Uneven->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(91.7,247.3)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float broad; VN(Here.xy/640.0,broad);
+float2 turned=float2(Here.x*0.8-Here.y*0.6,Here.x*0.6+Here.y*0.8);
+float mid; VN(turned/170.0,mid);
+float fine; VN(turned/43.0+5.0,fine);
+#undef VN
+#undef H
+float damp=broad*0.5+mid*0.32+fine*0.18-0.5;
+return Base*(1-0.34*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(damp*2));)");
+				LayerBase = Uneven;
 			}
 			Albedo->A.Connect(0, LayerBase);
 			Albedo->B.Connect(0, DetailAmount);
