@@ -67,12 +67,28 @@ def environment(name: str, manifest: dict, receipt: dict, engine: str, spawn: di
 
 
 def _spawn(job, manifest: dict) -> dict | None:
+    """Where a vehicle can be set down, in the map's frame. A map of many tiles keeps its heights per tile: the
+    tiles are tried from the middle outwards and the spot moved by the tile's place in the map."""
+    import math
+
     from . import views
 
-    try:
-        return views.spawn_point(manifest, Path(job.build_json).parent)
-    except (KeyError, OSError, ValueError):
-        return None  # a map of many tiles keeps its heights per tile; its middle is not looked up here
+    if not manifest.get("tiles"):
+        try:
+            return views.spawn_point(manifest, Path(job.build_json).parent)
+        except (KeyError, OSError, ValueError):
+            return None
+    for tile in sorted(manifest["tiles"], key=lambda tile: math.hypot(*tile["offset_cm"][:2]))[:9]:
+        build = job.work / "tiles" / tile["id"] / "build"
+        try:
+            spot = views.spawn_point(json.loads((build / "build.json").read_text()), build)
+        except (KeyError, OSError, ValueError):
+            continue
+        if spot:
+            north, east, up = (value / 100.0 for value in tile["offset_cm"])
+            return {"north_m": round(spot["north_m"] + north, 2), "east_m": round(spot["east_m"] + east, 2),
+                    "up_m": round(spot["up_m"] + up, 2)}
+    return None
 
 
 def write_package(job, target: Path, manifest: dict, engine_root: Path) -> Path:

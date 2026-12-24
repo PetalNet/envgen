@@ -67,6 +67,15 @@ namespace
 		return nullptr;
 	}
 
+	// How cloud cover, 0 to 1, drives the engine's cloud material: its coverage and density at a clear sky, at
+	// the fair-weather sky the build was lit for (cover 0.25), and at a full deck. Console variables, so a project
+	// with its own taste in skies can retune them.
+	TAutoConsoleVariable<float> CloudCoverageClear(TEXT("envgen.Cloud.CoverageClear"), -0.35f, TEXT("The cloud material's coverage at cloud cover 0."));
+	TAutoConsoleVariable<float> CloudCoverageFair(TEXT("envgen.Cloud.CoverageFair"), 0.25f, TEXT("The cloud material's coverage at cloud cover 0.25."));
+	TAutoConsoleVariable<float> CloudCoverageFull(TEXT("envgen.Cloud.CoverageFull"), 0.6f, TEXT("The cloud material's coverage at cloud cover 1."));
+	TAutoConsoleVariable<float> CloudDensityFair(TEXT("envgen.Cloud.DensityFair"), 0.3f, TEXT("The cloud material's density up to cloud cover 0.25."));
+	TAutoConsoleVariable<float> CloudDensityFull(TEXT("envgen.Cloud.DensityFull"), 0.3f, TEXT("The cloud material's density at cloud cover 1."));
+
 	FAutoConsoleCommandWithWorldAndArgs SetCommand(
 		TEXT("envgen.Set"),
 		TEXT("Set live conditions: envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 snowfall=0 wind=6 winddir=270"),
@@ -183,9 +192,12 @@ void AEnvGenEnvironment::Apply()
 			}
 			if (CloudMaterial)
 			{
-				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), Cloud);
-				// A deck thick enough to hide the sky, thin enough that its underside stays light.
-				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), FMath::Lerp(0.3f, 0.45f, Cloud));
+				const float Below = FMath::Clamp(Cloud / 0.25f, 0.0f, 1.0f);
+				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), Cloud < 0.25f
+					? FMath::Lerp(CloudCoverageClear.GetValueOnGameThread(), CloudCoverageFair.GetValueOnGameThread(), Below)
+					: FMath::Lerp(CloudCoverageFair.GetValueOnGameThread(), CloudCoverageFull.GetValueOnGameThread(), float(Overcast)));
+				CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),
+					FMath::Lerp(CloudDensityFair.GetValueOnGameThread(), CloudDensityFull.GetValueOnGameThread(), float(Overcast)));
 			}
 			// Rain cloud sits lower and is deeper than fair-weather cloud.
 			Volume->SetLayerBottomAltitude(FMath::Lerp(1.8f, 0.7f, Conditions.Rain));
@@ -232,7 +244,19 @@ void AEnvGenEnvironment::Apply()
 		const double Day = LatitudeDeg >= 0 ? Conditions.DayOfYear : FMath::Fmod(Conditions.DayOfYear + 182.0, 365.0);
 		const double Shift = (FMath::Abs(LatitudeDeg) - 38.0) * 3.0;
 		const auto Ramp = [](double X, double From, double To) { return FMath::Clamp((X - From) / (To - From), 0.0, 1.0); };
-		Set(TEXT("Leaf"), float(Ramp(Day, 85 + Shift, 125 + Shift) * (1.0 - Ramp(Day, 288 - Shift, 325 - Shift))));
+		const float Leaf = float(Ramp(Day, 85 + Shift, 125 + Shift) * (1.0 - Ramp(Day, 288 - Shift, 325 - Shift)));
+		Set(TEXT("Leaf"), Leaf);
+		// A fallen leaf is cut out of the crown, which only the engine's full geometry can show; its simplified
+		// form at a distance keeps every leaf. Bare crowns are cheap to draw, so while leaves are down the
+		// geometry is kept finer and the trees a walker or a low flight sees stand bare.
+		if (IConsoleVariable* Detail = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.MaxPixelsPerEdge")))
+		{
+			if (NaniteDetail <= 0)
+			{
+				NaniteDetail = Detail->GetFloat();
+			}
+			Detail->Set(NaniteDetail * FMath::Lerp(0.45f, 1.0f, Leaf), ECVF_SetByCode);
+		}
 		Set(TEXT("Autumn"), float(Ramp(Day, 268 - Shift, 300 - Shift)));
 		// Grass and low growth go to straw after the hard frosts and green up again in spring, more so the
 		// further from the equator.
@@ -370,6 +394,14 @@ void AEnvGenEnvironment::BeginPlay()
 
 void AEnvGenEnvironment::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (NaniteDetail > 0)
+	{
+		if (IConsoleVariable* Detail = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Nanite.MaxPixelsPerEdge")))
+		{
+			Detail->Set(NaniteDetail, ECVF_SetByCode);
+		}
+		NaniteDetail = 0;
+	}
 	if (ControlSocket)
 	{
 		ControlSocket->Close();

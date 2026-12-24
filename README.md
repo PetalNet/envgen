@@ -69,7 +69,10 @@ What responds:
 - Broadleaf trees follow the year: each tree turns to its own autumn colour at its own time, sheds, stands bare
   through winter and comes back into leaf in spring, later in spring and earlier in autumn the further north.
   Conifers keep their needles. The engine's own tree materials are copied, not changed
-  (`Content/EnvGen/Shared/Trees`).
+  (`Content/EnvGen/Shared/Trees`). A fallen leaf is cut out of the crown, which the engine's simplified form of a
+  distant tree cannot show: while leaves are down the environment actor lowers `r.Nanite.MaxPixelsPerEdge` to as
+  little as 0.45 of the project's value (and puts it back when play ends), so trees stand bare to a few hundred
+  metres, and beyond that a crown takes the grey-brown of twigs.
 
 All of it is read from one material parameter collection, `Content/EnvGen/Shared/MPC_Conditions`, which the actor
 writes and your own materials can read too (`Season`, `Leaf`, `Autumn`, `Wetness`, `Snow`, `Rainfall`, `Snowfall`,
@@ -138,9 +141,10 @@ know. The words are those of the `envgen.Set` console command. `shot=NAME` saves
 `Saved/Screenshots/EnvGen/NAME.png` beside the game. The launcher's `mrrsim weather rain=0.8` and a
 flight script's `mrrsim_world.World().set(rain=0.8)` both use it.
 
-Checked on Unreal 5.8.4 with Project AirSim `6f61661`: ArduPilot SITL took off, hovered and landed in a one-tile
-map. Not yet checked: maps of many tiles, frame rate with cameras streaming, and the weather actor's controls from
-a flight script.
+Checked on Unreal 5.8.4 with Project AirSim `6f61661`, in a one-tile map: one and two ArduPilot quadrotors took
+off, hovered and landed, and a flight script changed the weather, the season and the time of day while hovering.
+A map of many tiles takes its start spot from the tile nearest its middle. Not yet checked: flying in a map of
+many tiles, camera and sensor streams, and frame rate with them on.
 
 ## Site files are private
 
@@ -215,7 +219,8 @@ uv run envgen roads site.json --out roads.json --osm osm.json   # OSM roads as a
   Street photographs remain reference material; their pixels are not packaged as textures.
 - `sources.reflectance` is optional: a raster file of measured surface reflectance, 0 to 1, near the target date
   (an atmospherically corrected satellite scene, for example), with `bands` naming red, green and blue. It sets each
-  class's albedo (see Albedo and light).
+  class's albedo (see Albedo and light). `greenness` beside it is optional: a one-band raster of the highest
+  vegetation index of the growing season, which tells a bare field from paving (see the surface limits).
 - `sources.survey` is optional: a newer surface model of part of the tile (`path`) and its terrain model
   (`terrain`), both files in one vertical frame, any frame. It adds trees the older sources lack (see Trees). With
   `orthophoto` (RGB and an alpha band, in the site's CRS) it also gives the centimetre-scale look of the ground (see
@@ -318,6 +323,11 @@ Limits:
 - Soil is whatever unvegetated bright ground is redder than the rest, which may be clay, a track or red roofing.
 - The criteria in the third bullet (group size, separation, coherence) and the 1 m edge and 3 cell majority are set by hand, and listed as priors in the manifest.
 - A bare-soil class needs soil that sets itself apart from the other ground by this test. Where it is a small share of unvegetated ground spread through the colours of paving, it is not found and stays paved.
+- A field the photo caught bare is as pale as a car park, and colour cannot part them. With satellite reflectance,
+  the highest vegetation index each 10 m cell reached over the growing season comes down beside it
+  (`greenness.tif`): unvegetated ground at least 14 m wide whose patch is mostly above 0.5 is soil, because pavement
+  never greens up (`surface.seasonal_soil` in `build.json`). Narrower ground is not judged: a lane between
+  lawns reads as green as its verges at that cell size. A field left fallow all year stays paved.
 - Imagery from one date: dry turf can look like soil and green turf like a lawn; the split follows the day.
 
 ### Woodland floor

@@ -336,3 +336,44 @@ def test_a_crown_over_paving_takes_the_paving_but_a_wood_and_a_roof_do_not():
     assert (out[30:70, 5:75] == 0).all()
     assert (out[60:70, 90:100] == 1).all()
     assert moved == 36
+
+
+def _ground_with_a_field_a_lot_and_a_lane():
+    """200 m of lawn at 1 m cells holding a 100 m field (rows 20-120), a 40 m car park and a 6 m lane."""
+    labels = np.zeros((200, 200), dtype=np.uint8)
+    peak = np.full((200, 200), 0.8, dtype=np.float32)
+    labels[20:120, 20:120] = 1
+    labels[140:180, 20:60] = 1
+    peak[140:180, 20:60] = 0.05
+    labels[:, 150:156] = 1  # the lane: its ten metre cells are mostly verge, so it reads green
+    return labels, peak
+
+
+def test_open_ground_that_greens_up_in_the_season_is_soil_and_a_car_park_stays_paved():
+    labels, peak = _ground_with_a_field_a_lot_and_a_lane()
+    moved, names, record = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0)
+    assert names == ["grass", "paved", "soil"]
+    assert (moved[20:120, 20:120] == 2).all()
+    assert (moved[140:180, 20:60] == 1).all()
+    assert record["moved_fraction"] == pytest.approx(0.25)
+
+
+def test_a_lane_narrower_than_a_road_is_not_judged_by_the_coarse_measurement():
+    labels, peak = _ground_with_a_field_a_lot_and_a_lane()
+    moved, _, _ = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0)
+    assert (moved[:, 150:156] == 1).all()
+
+
+def test_a_car_park_keeps_its_green_fringe_and_ground_that_never_greens_moves_nothing():
+    labels, peak = _ground_with_a_field_a_lot_and_a_lane()
+    peak[140:146, 20:60] = 0.7  # mixed cells along the lawn
+    moved, _, _ = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0)
+    assert (moved[140:180, 20:60] == 1).all()
+    same, names, record = surface.soil_that_grows(labels, ["grass", "paved"], np.full_like(peak, 0.1), 1.0)
+    assert names == ["grass", "paved"] and (same == labels).all() and record["moved_fraction"] == 0.0
+
+
+def test_a_field_running_off_the_tile_is_still_a_field():
+    labels = np.ones((60, 60), dtype=np.uint8)
+    moved, names, _ = surface.soil_that_grows(labels, ["grass", "paved"], np.full((60, 60), 0.8, dtype=np.float32), 1.0)
+    assert (moved == 2).all()
