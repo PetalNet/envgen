@@ -75,10 +75,14 @@ What responds:
   distant tree cannot show: while leaves are down the environment actor lowers `r.Nanite.MaxPixelsPerEdge` to as
   little as 0.45 of the project's value (and puts it back when play ends), so trees stand bare to a few hundred
   metres, and beyond that a crown takes the grey-brown of twigs.
+- Grass follows the year too: straw after the hard frosts, a deeper green through the growing season (fullest in
+  late spring, held back a little in high summer), in patches and never all at once. The lawn's own colours are
+  whatever the build fitted; the season moves them, it does not replace them. A prior, not a measurement.
+- Where the ground is level, rain stands in pools that spread as it gets wetter.
 
 All of it is read from one material parameter collection, `Content/EnvGen/Shared/MPC_Conditions`, which the actor
-writes and your own materials can read too (`Season`, `Leaf`, `Autumn`, `Wetness`, `Snow`, `Rainfall`, `Snowfall`,
-`WindSpeed`, `WindDirX`, `WindDirY`, `Daylight`). Not yet: puddles, and grass that browns in winter.
+writes and your own materials can read too (`Season`, `Leaf`, `Autumn`, `Dormant`, `Lush`, `Wetness`, `Snow`, `Rainfall`,
+`Snowfall`, `WindSpeed`, `WindDirX`, `WindDirY`, `Daylight`).
 
 A build needs Windows, Unreal Engine 5.8 or newer installed from the Epic launcher, Python 3.12 and about 40 GB of
 free disk. Maps are made for the team that builds them: by default a build may use sources whose terms allow internal

@@ -30,7 +30,7 @@ namespace
 	const TCHAR* CollectionPath = TEXT("/Game/EnvGen/Shared/MPC_Conditions");
 	// What AEnvGenEnvironment writes. Defaults are a dry summer day with no wind.
 	const TPair<const TCHAR*, float> Scalars[] = {
-		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Dormant"), 0.f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
+		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Dormant"), 0.f}, {TEXT("Lush"), 0.7f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
 		{TEXT("WindDirX"), 1.f}, {TEXT("WindDirY"), 0.f}, {TEXT("Daylight"), 1.f}};
 }
 
@@ -132,6 +132,7 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
 			const TPair<const TCHAR*, UMaterialExpression*> Others[] = {
 				{TEXT("Wet"), Scalar(TEXT("Wetness"), 200)}, {TEXT("Snow"), Scalar(TEXT("Snow"), 300)},
 				{TEXT("Dormant"), Scalar(TEXT("Dormant"), 350)},
+				{TEXT("Lush"), Scalar(TEXT("Lush"), 375)},
 				{TEXT("N"), Make(UMaterialExpressionVertexNormalWS::StaticClass(), 400)},
 				{TEXT("Here"), Make(UMaterialExpressionWorldPosition::StaticClass(), 500)}};
 			for (const auto& Other : Others)
@@ -159,6 +160,9 @@ float green=saturate((Albedo.g-max(Albedo.r,Albedo.b))/max(Albedo.g,1e-3)*5.0);
 float3 base=Albedo.rgb;
 float luma=dot(base,float3(0.3,0.6,0.1));
 float tuft; VN(Here.xy/160.0,tuft);
+// Growing: the lawn's colours were measured late in the year; in the growing season the same grass is a
+// deeper, fuller green, unevenly, and the straw in it stays straw.
+base=lerp(base,luma*float3(0.62,1.22,0.30),LIVING*green*saturate(Lush*(0.45+0.3*tuft)));
 base=lerp(base,luma*float3(1.50,1.20,0.66),LIVING*green*saturate(Dormant*(0.75+0.5*tuft)));
 float3 colour=base*lerp(1.0,0.62,Wet);
 float rough=Rough*lerp(1.0,0.42,Wet);
