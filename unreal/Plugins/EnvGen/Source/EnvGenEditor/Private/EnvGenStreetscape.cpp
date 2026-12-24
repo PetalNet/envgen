@@ -115,7 +115,8 @@ namespace
 		{TEXT("car_blue"), {FLinearColor(.02f, .06f, .2f), .2f, .6f, 0}},
 		{TEXT("car_red"), {FLinearColor(.33f, .015f, .02f), .2f, .5f, 0}},
 		{TEXT("car_glass"), {FLinearColor(.012f, .016f, .02f), .06f, .9f, 0}},
-		{TEXT("car_trim"), {FLinearColor(.09f, .09f, .095f), .3f, .9f, 0}},
+		{TEXT("car_trim"), {FLinearColor(.03f, .03f, .032f), .55f, 0, 0}},
+		{TEXT("car_wheel"), {FLinearColor(.5f, .5f, .52f), .3f, .9f, 0}},
 		{TEXT("car_light"), {FLinearColor(.75f, .76f, .74f), .12f, .4f, 0}},
 		{TEXT("car_tail"), {FLinearColor(.30f, .012f, .012f), .2f, .2f, 0}},
 	};

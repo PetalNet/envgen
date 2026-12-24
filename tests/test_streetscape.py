@@ -841,7 +841,7 @@ def test_lot_dressing_levels_add_rule_and_invented_props_tagged_apart_from_evide
     assert edge and len(edge) < len(cars)
     for car in edge:
         near = min(stops, key=lambda s: math.dist(s["point"], car["point"]))
-        assert math.dist(near["point"], car["point"]) == pytest.approx(1.85, abs=0.01)
+        assert math.dist(near["point"], car["point"]) == pytest.approx(1.95, abs=0.01)
     assert all(c["colour"].startswith("car_") for c in cars)
 
     path = tmp_path / "inventory.json"

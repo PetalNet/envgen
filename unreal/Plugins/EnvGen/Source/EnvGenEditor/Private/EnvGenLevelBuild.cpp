@@ -2586,9 +2586,29 @@ float laid=H(slab)-0.5;
 float wear; VN(Here.xy/260.0,wear);
 float spot; VN(Here.xy/37.0,spot);
 float stain=smoothstep(0.80,0.95,spot)*smoothstep(0.45,0.7,wear);
+// Old paving cracks into plates a few metres across, more in some stretches than others; where a crew has been
+// round, the cracks are run over with a band of black sealant.
+float2 bent=Here.xy+float2(sin(Here.y/190.0),sin(Here.x/170.0))*45.0;
+float2 cell=floor(bent/350.0), within=frac(bent/350.0);
+float nearest=8, second=8;
+for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++)
+{
+ float2 g=float2(x,y);
+ float d=length(g+float2(H(cell+g),H(cell+g+17.3))-within);
+ if (d<nearest) { second=nearest; nearest=d; } else if (d<second) { second=d; }
+}
+float edge=(second-nearest)*175.0;
+float pixel=max(length(ddx(Here.xy)),length(ddy(Here.xy)));
+float age; VN(Here.xy/2300.0+5.0,age);
+float seal; VN(Here.xy/900.0+9.0,seal);
+float sealed=smoothstep(0.60,0.66,seal);
+float width=lerp(1.0,4.5,sealed);
+float crack=(1-smoothstep(width-pixel,width+pixel,edge))*saturate(2.5*width/max(pixel,0.01))*smoothstep(0.38,0.55,age);
+// Along a crack the surface has taken in water and dirt, and is a shade darker for a hand's width either side.
+float damp=(1-smoothstep(0.0,14.0,edge))*smoothstep(0.38,0.55,age)*saturate(20.0/max(pixel,0.01));
 #undef VN
 #undef H
-return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain);)");
+return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain)*(1-0.07*damp)*lerp(1.0,lerp(0.45,0.22,sealed),crack);)");
 				LayerBase = Worn;
 			}
 			Albedo->A.Connect(0, LayerBase);

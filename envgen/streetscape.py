@@ -16,6 +16,7 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 import shapely
 from PIL import Image
 from rasterio.features import rasterize, shapes
@@ -543,68 +544,116 @@ def _prop(f, meshes, priors):
         block("rubber", (-0.24, 0, 0.9), (0.24, 0.13, 0.05))
         rod("lamp_dark", (0.33, -0.24, 0.99), (0.33, 0.24, 0.99), 0.013)
     elif kind == "car":
-        # A parked car along local x, nose at +x. A generic shape with no make: a body skinned over stations along
-        # its length, a glasshouse with pillars and a roof, lamps, mirrors and four wheels; `tall` stands it up
-        # into a van or utility. Skins are smooth-shaded, so the stations read as curves.
+        # A parked car along local x, nose at +x. A generic shape with no make: one smooth shell lofted over many
+        # stations, its glass, lamps and grille set into the surface, on four round wheels in dark arches; `tall`
+        # stands it up into a utility. Everything about it is a prior for an invented car.
         tall = f["tall"]
         paint = f["colour"]
+        up = 0.16 if tall else 0.0
+        half_length, half_width = 2.3, 0.91
+        if tall:
+            roofline = ((-2.3, 0.86), (-2.22, 1.12), (-2.02, 1.50), (-1.5, 1.68), (-0.4, 1.71), (0.38, 1.66),
+                        (1.05, 1.13), (1.6, 1.06), (2.16, 0.92), (2.3, 0.72))
+            glass_back, roof_back, roof_front, glass_front = -2.2, -2.0, 0.38, 1.02
+        else:
+            roofline = ((-2.3, 0.78), (-2.2, 0.95), (-1.7, 1.04), (-0.95, 1.40), (-0.35, 1.45), (0.25, 1.42),
+                        (1.0, 0.98), (1.6, 0.90), (2.18, 0.76), (2.3, 0.62))
+            glass_back, roof_back, roof_front, glass_front = -1.66, -0.97, 0.25, 0.97
+        top_at = PchipInterpolator(*zip(*roofline))
+        pillars = ((-0.26, -0.16),) + (((-1.22, -1.12),) if tall else ())
+        # Stations crowd toward the ends, where the plan turns in, and fall exactly on every edge of glass and lamp.
+        xs = {round(half_length * math.sin(a), 4) for a in np.linspace(-math.pi / 2 + 0.02, math.pi / 2 - 0.02, 45)}
+        xs |= {glass_back, roof_back, roof_front, glass_front, -1.95, 1.85, 2.16} | {x for pair in pillars for x in pair}
+        xs = sorted(xs)
 
-        def skin(material, rings):
-            """Join rings of equally many points into a closed surface, every face turned outward."""
-            n = len(rings[0])
-            local = [p for ring in rings for p in ring]
-            faces = []
-            for r in range(len(rings) - 1):
-                for i in range(n):
-                    j = (i + 1) % n
-                    a, b, c, d = r * n + i, r * n + j, (r + 1) * n + j, (r + 1) * n + i
-                    faces += [(a, b, c), (a, c, d)]
-            for start in (0, (len(rings) - 1) * n):
-                faces += [(start, start + i, start + i + 1) for i in range(1, n - 1)]
-            middle = np.mean(local, axis=0)
-            turned = []
-            for a, b, c in faces:
-                pa, pb, pc = (np.array(local[k]) for k in (a, b, c))
-                normal = np.cross(pb - pa, pc - pa)
-                if normal @ normal < 1e-12:
-                    continue
-                turned.append((a, b, c) if normal @ (pa + pb + pc - 3 * middle) >= 0 else (a, c, b))
-            mesh(material).add([t(*v) for v in local], turned)
+        def section(x):
+            """Half of the body's cross-section at x, from the underside up to the crown: (y, z) pairs."""
+            w = half_width * (1 - abs(x / half_length) ** 4.5) ** (1 / 4.5)
+            top = float(top_at(x))
+            low = 0.21 + 0.19 * (abs(x) / half_length) ** 6
+            belt = 0.96 + up + 0.03 * (-x / half_length)
+            shoulder = min(belt, top - 0.07)
+            cabin = min(max((top - shoulder) / 0.35, 0.0), 1.0)
+            rail = w * (0.86 + (0.74 - 0.86) * cabin)
+            lamp_low, lamp_high = 0.60 + up, 0.76 + up
+            side = sorted({low + 0.2, min(lamp_low, shoulder - 0.08), min(lamp_high, shoulder - 0.04)})
+            return ([(0.78 * w, low), (0.95 * w, low + 0.06)] + [(w, z) for z in side]
+                    + [(0.985 * w, shoulder - 0.02), (0.95 * w, shoulder + 0.02),
+                       (rail + 0.035, top - (0.03 + 0.045 * cabin)), (rail - 0.02, top - (0.012 + 0.013 * cabin)),
+                       (0.6 * rail, top - 0.005), (0.25 * rail, top - 0.001)])
+
+        rings = []
+        for x in xs:
+            half = section(x)
+            rings.append([(x, -y, z) for y, z in half] + [(x, y, z) for y, z in reversed(half)])
+        count = len(rings[0])
+        side_band, glass_bands = len(section(0.0)) - 5, range(len(section(0.0)) - 3, len(section(0.0)) + 2)
+
+        def finish(x, band, at):
+            """What a patch of the shell is made of, by where it is."""
+            mirrored = min(band, count - 2 - band)
+            y, z = abs(at[1]), at[2]
+            if mirrored == side_band:
+                glazed = glass_back + 0.12 < x < glass_front - 0.1 and not any(a < x < b for a, b in pillars)
+                return "car_glass" if glazed and float(top_at(x)) - (0.96 + up) > 0.2 else paint
+            if band in glass_bands or mirrored == side_band + 2:
+                return "car_glass" if roof_front < x < glass_front or glass_back < x < roof_back else paint
+            if x > 1.85 and 0.60 + up <= z <= 0.76 + up:
+                return "car_light" if y > 0.4 else "car_trim" if x > 2.16 else paint
+            if x < -1.95 and 0.60 + up <= z <= 0.76 + up and y > 0.3:
+                return "car_tail"
+            if z < 0.42 + (0.1 if tall else 0.0):
+                return "car_trim"
+            return paint
+
+        parts = {}
+        middle = np.array([0.0, 0.0, 0.75])
+        for r in range(len(rings) - 1):
+            for band in range(count):
+                quad = [rings[r][band], rings[r][(band + 1) % count], rings[r + 1][(band + 1) % count], rings[r + 1][band]]
+                at = np.mean(quad, axis=0)
+                material = "rubber" if band == count - 1 else finish((xs[r] + xs[r + 1]) / 2, band, at)
+                vertices, faces = parts.setdefault(material, ([], []))
+                for a, b, c in ((0, 1, 2), (0, 2, 3)):
+                    pa, pb, pc = (np.array(quad[k]) for k in (a, b, c))
+                    normal = np.cross(pb - pa, pc - pa)
+                    if normal @ normal < 1e-14:
+                        continue
+                    base = len(vertices)
+                    vertices += [quad[a], quad[b], quad[c]]
+                    faces.append((base, base + 1, base + 2) if normal @ (pa + pb + pc - 3 * middle) >= 0 else (base, base + 2, base + 1))
+        for material, (vertices, faces) in parts.items():
+            # Corners shared between patches are one vertex, so the shell shades as one surface.
+            index, unique = {}, []
+            for v in vertices:
+                if v not in index:
+                    index[v] = len(unique)
+                    unique.append(v)
+            mesh(material).add([t(*v) for v in unique], [tuple(index[vertices[k]] for k in face) for face in faces])
             mesh(material).data["smooth"] = True
 
-        up = 0.14 if tall else 0.0
-        # Along the body: x, half width, underside, top of the body there.
-        stations = [(-2.30, 0.66, 0.44, 0.80 + up), (-2.24, 0.80, 0.36, 0.93 + up), (-1.65, 0.885, 0.30, 0.98 + up),
-                    (-0.90, 0.90, 0.30, 0.96 + up), (0.90, 0.90, 0.30, 0.93 + up), (1.60, 0.88, 0.30, 0.87 + up),
-                    (2.14, 0.81, 0.35, 0.76 + up), (2.30, 0.64, 0.44, 0.68 + up)]
-        skin(paint, [[(x, -0.8 * w, low), (x, -w, low + 0.10), (x, -w, high - 0.09), (x, -0.9 * w, high),
-                      (x, 0.9 * w, high), (x, w, high - 0.09), (x, w, low + 0.10), (x, 0.8 * w, low)]
-                     for x, w, low, high in stations])
-        belt, top = 0.95 + up, (1.74 if tall else 1.42)
-        base, crown = 0.83, 0.63
-        # The glass: where it meets the body at each end, and where the roof starts and stops.
-        tail, back, front, nose = (-2.22, -2.02, 0.34, 1.02) if tall else (-1.58, -0.80, 0.34, 1.0)
-        skin("car_glass", [[(x, -wide, z0), (x, -narrow, z1), (x, narrow, z1), (x, wide, z0)] for x, wide, narrow, z0, z1 in
-                           ((tail, base, base - 0.02, belt - 0.02, belt), (back, base, crown, belt - 0.02, top),
-                            (front, base, crown, belt - 0.02, top), (nose, base, base - 0.02, belt - 0.02, belt))])
-        skin(paint, [[(x, -crown - 0.015, top - 0.035), (x, -crown + 0.06, top + 0.03), (x, crown - 0.06, top + 0.03),
-                      (x, crown + 0.015, top - 0.035)] for x in (back - 0.03, front + 0.03)])
-        posts = [(nose, front), (tail, back), (-0.22, -0.22)] + ([(-1.15, -1.15)] if tall else [])
-        for low, high in posts:
+        def wheel(material, x, outer, inner, radius, z=0.34, sides=24):
+            """A disc on the car's cross axis between two y values, its outer face closed."""
+            ring = [(x + radius * math.cos(math.tau * k / sides), z + radius * math.sin(math.tau * k / sides)) for k in range(sides)]
+            vertices = [t(a, outer, b) for a, b in ring] + [t(a, inner, b) for a, b in ring] + [t(x, outer, z)]
+            faces = []
+            for k in range(sides):
+                n = (k + 1) % sides
+                way = 1 if outer > inner else -1
+                faces += [(k, n, sides + n)[::way], (k, sides + n, sides + k)[::way], (2 * sides, n, k)[::way]]
+            mesh(material).add(vertices, faces)
+
+        for x in (-1.40, 1.42):
             for side in (-1, 1):
-                rod(paint, (low, side * (base + 0.004), belt - 0.01), (high, side * (crown + 0.004), top - 0.01), 0.035)
-        block("rubber", (0, 0, 0.30), (3.7, 1.5, 0.12))
-        for x in (-1.38, 1.42):
-            for y in (-0.9, 0.9):
-                rod("rubber", (x, y, 0.33), (x, y - math.copysign(0.24, y), 0.33), 0.33)
-                rod("car_trim", (x, y + math.copysign(0.006, y), 0.33), (x, y - math.copysign(0.02, y), 0.33), 0.2)
+                y = side * half_width * (1 - abs(x / half_length) ** 4.5) ** (1 / 4.5)
+                # The arch is the dark gap round the tyre; the rim sits a finger's depth inside the tyre wall.
+                wheel("rubber", x, y + side * 0.003, y - side * 0.3, 0.41 + up * 0.25)
+                wheel("rubber", x, y + side * 0.010, y - side * 0.23, 0.335 + up * 0.25)
+                wheel("car_wheel", x, y + side * 0.014, y - side * 0.05, 0.215 + up * 0.15)
+                wheel("rubber", x, y + side * 0.017, y - side * 0.05, 0.05)
         for side in (-1, 1):
-            block("car_light", (2.255, side * 0.44, 0.60 + up), (0.12, 0.3, 0.09))
-            block("car_tail", (-2.265, side * 0.46, 0.71 + up), (0.11, 0.28, 0.1))
-            block(paint, (0.78, side * 0.96, belt + 0.06), (0.12, 0.13, 0.09))
-        block("car_trim", (2.285, 0, 0.5), (0.04, 1.2, 0.13))
-        block("car_trim", (-2.285, 0, 0.5), (0.04, 1.3, 0.1))
-        block("plastic_white", (-2.31, 0, 0.66 + up), (0.012, 0.3, 0.15))
+            block(paint, (0.86, side * 0.985, 0.99 + up), (0.1, 0.17, 0.11))
+        block("plastic_white", (-2.303, 0, 0.52 + up), (0.012, 0.3, 0.15))
     meshes.extend(m.data for m in made.values())
 
 
@@ -803,7 +852,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 5
+DRESSING_VERSION = 6
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -957,7 +1006,7 @@ def _heading(vector):
 
 CAR_STALL_SHARE = 0.3
 # From the wheel stop to the middle of a car whose front wheels stand against it.
-CAR_STALL_SETBACK_M = 1.85
+CAR_STALL_SETBACK_M = 1.95
 # Roughly how the cars on a street are painted. Priors for invented cars, not a record of any.
 CAR_COLOURS = (("car_white", 0.25), ("car_black", 0.2), ("car_grey", 0.2), ("car_silver", 0.15), ("car_blue", 0.1), ("car_red", 0.1))
 CAR_TALL_SHARE = 0.4
@@ -1081,7 +1130,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 3
+HOME_DRESSING_VERSION = 4
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0
