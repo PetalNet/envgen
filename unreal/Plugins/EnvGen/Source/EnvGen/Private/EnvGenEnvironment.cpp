@@ -233,13 +233,15 @@ void AEnvGenEnvironment::Apply()
 	{
 		if (APostProcessVolume* Post = FirstActor<APostProcessVolume>(World))
 		{
-			// A camera at night is left under what a meter would ask for, so night looks like night.
-			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Moon;
+			// A camera in failing light is left under what a meter would ask for, more so the less light there is:
+			// dusk darkens by degrees from a lit street's worth of light down to moonlight, and night looks like night.
+			const double Dim = FMath::Clamp(FMath::Log2(400.0 / FMath::Max(GroundLux, 1e-4)) / FMath::Log2(400.0 / 0.3), 0.0, 1.0);
+			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Dim;
 			Post->Settings.bOverride_AutoExposureMinBrightness = true;
 			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
 			// In shade the camera may open up to this far below the open-ground exposure, as the build allows.
 			// Not at night, which is meant to stay dark.
-			Post->Settings.AutoExposureMinBrightness = float(Ev - ShadeStops * (1.0 - Moon));
+			Post->Settings.AutoExposureMinBrightness = float(Ev - ShadeStops * (1.0 - Dim));
 			Post->Settings.AutoExposureMaxBrightness = float(Ev);
 		}
 	}
