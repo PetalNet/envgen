@@ -377,3 +377,16 @@ def test_a_field_running_off_the_tile_is_still_a_field():
     labels = np.ones((60, 60), dtype=np.uint8)
     moved, names, _ = surface.soil_that_grows(labels, ["grass", "paved"], np.full((60, 60), 0.8, dtype=np.float32), 1.0)
     assert (moved == 2).all()
+
+
+def test_a_small_patch_alone_in_another_class_is_given_to_it_and_a_large_one_or_one_at_the_edge_is_kept():
+    labels = np.zeros((200, 200), dtype=np.uint8)
+    labels[50:56, 50:58] = 1  # 48 m2 of paving in a lawn: a blot
+    labels[100:120, 100:120] = 1  # 400 m2: a pad
+    labels[0:4, 0:4] = 1  # small, but it runs off the tile and may be the corner of something large
+    labels[108:110, 108:110] = 0  # a tuft in the pad
+    cleaned, moved = surface.without_islands(labels, 1.0)
+    assert not cleaned[50:56, 50:58].any()
+    assert cleaned[100:120, 100:120].all()
+    assert cleaned[0:4, 0:4].all()
+    assert moved == pytest.approx((48 + 4) / 200**2)

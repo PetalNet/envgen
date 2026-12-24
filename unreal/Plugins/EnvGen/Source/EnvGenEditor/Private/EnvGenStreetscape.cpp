@@ -116,6 +116,8 @@ namespace
 		{TEXT("car_red"), {FLinearColor(.33f, .015f, .02f), .2f, .5f, 0}},
 		{TEXT("car_glass"), {FLinearColor(.012f, .016f, .02f), .06f, .9f, 0}},
 		{TEXT("car_trim"), {FLinearColor(.09f, .09f, .095f), .3f, .9f, 0}},
+		{TEXT("car_light"), {FLinearColor(.75f, .76f, .74f), .12f, .4f, 0}},
+		{TEXT("car_tail"), {FLinearColor(.30f, .012f, .012f), .2f, .2f, 0}},
 	};
 
 	// Paved finishes whose meshes may carry a per-vertex photo tint (streetscape.py TINT_MATERIALS).
@@ -1656,6 +1658,27 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 		UVs.SetNumChannels(bTinted ? 3 : 1);
 		const FPolygonGroupID Group = Description.CreatePolygonGroup();
 		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = FName(*Name);
+		// "smooth": a vertex shared by faces that turn less than about fifty degrees takes their common normal, so a
+		// skinned body reads as a curve while a box keeps its edges.
+		bool bSmooth = false;
+		Row->TryGetBoolField(TEXT("smooth"), bSmooth);
+		TArray<FVector3f> Shared;
+		if (bSmooth)
+		{
+			Shared.SetNumZeroed(Vertices.Num());
+			for (const auto& Triangle : *Triangles)
+			{
+				TArray<double> T;
+				if (Numbers(Triangle, 3, T) && !T.ContainsByPredicate([&](double V) { return V < 0 || V >= Vertices.Num() || FMath::FloorToDouble(V) != V; }))
+				{
+					const FVector3f Area = -FVector3f::CrossProduct(Vertices[int32(T[1])] - Vertices[int32(T[0])], Vertices[int32(T[2])] - Vertices[int32(T[0])]);
+					for (int32 I = 0; I < 3; ++I)
+					{
+						Shared[int32(T[I])] += Area;
+					}
+				}
+			}
+		}
 		for (const auto& Triangle : *Triangles)
 		{
 			TArray<double> T;
@@ -1692,6 +1715,14 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 				Positions[V] = P[I];
 				Corners[I] = Description.CreateVertexInstance(V);
 				Normals[Corners[I]] = Normal;
+				if (bSmooth)
+				{
+					const FVector3f Common = Shared[int32(T[I])].GetSafeNormal();
+					if (FVector3f::DotProduct(Common, Normal) > 0.64f)
+					{
+						Normals[Corners[I]] = Common;
+					}
+				}
 				FVector2f UV;
 				if (bRegistered)
 				{

@@ -325,6 +325,34 @@ def apply_splits(rgb: np.ndarray, nir: np.ndarray | None, splits: list[dict]) ->
     return labels
 
 
+# A patch of one class smaller than this, alone inside another, is taken for what surrounds it. A look, not a
+# measurement: a pad this small exists, but far more often it is where a tree, a car or a shadow was taken out of
+# the photo, and a blot of paving in a lawn is the worse mistake.
+ISLAND_MAX_M2 = 80.0
+
+
+def without_islands(labels: np.ndarray, cell_m: float) -> tuple[np.ndarray, float]:
+    """The labels with every small patch that does not reach the tile's edge given to the class around it."""
+    result = labels.copy()
+    limit = ISLAND_MAX_M2 / cell_m**2
+    for index in np.unique(labels):
+        patches, count = ndimage.label(labels == index)
+        if not count:
+            continue
+        sizes = np.bincount(patches.ravel(), minlength=count + 1)
+        edge = np.unique(np.concatenate([patches[0], patches[-1], patches[:, 0], patches[:, -1]]))
+        small = sizes < limit
+        small[0] = False
+        small[edge] = False
+        if not small.any():
+            continue
+        island = small[patches]
+        # Each cell takes the class of the nearest cell that is not in a small patch of this class.
+        near = ndimage.distance_transform_edt(island, return_distances=False, return_indices=True)
+        result[island] = labels[tuple(near)][island]
+    return result, float((result != labels).mean())
+
+
 def weights(labels: np.ndarray, count: int, cell_m: float) -> list[np.ndarray]:
     """8-bit weights per class, which sum to 255 in every cell.
 

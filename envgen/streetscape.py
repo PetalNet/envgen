@@ -543,41 +543,68 @@ def _prop(f, meshes, priors):
         block("rubber", (-0.24, 0, 0.9), (0.24, 0.13, 0.05))
         rod("lamp_dark", (0.33, -0.24, 0.99), (0.33, 0.24, 0.99), 0.013)
     elif kind == "car":
-        # A parked car along local x, nose at +x: a body, a glasshouse, a roof and four wheels. A generic shape with
-        # no make; `tall` stands it up into a van or utility.
-        lift = 1.28 if f["tall"] else 1.0
+        # A parked car along local x, nose at +x. A generic shape with no make: a body skinned over stations along
+        # its length, a glasshouse with pillars and a roof, lamps, mirrors and four wheels; `tall` stands it up
+        # into a van or utility. Skins are smooth-shaded, so the stations read as curves.
+        tall = f["tall"]
+        paint = f["colour"]
 
-        def loft(material, profile, half_width):
-            """Extrude a convex side profile (x, z) across the car, every face turned outward."""
-            n = len(profile)
-            local = [(x, y, z) for y in (-half_width, half_width) for x, z in profile]
-            faces = [(0, i, i + 1) for i in range(1, n - 1)] + [(n, n + i, n + i + 1) for i in range(1, n - 1)]
-            for i in range(n):
-                j = (i + 1) % n
-                faces += [(i, j, n + j), (i, n + j, n + i)]
+        def skin(material, rings):
+            """Join rings of equally many points into a closed surface, every face turned outward."""
+            n = len(rings[0])
+            local = [p for ring in rings for p in ring]
+            faces = []
+            for r in range(len(rings) - 1):
+                for i in range(n):
+                    j = (i + 1) % n
+                    a, b, c, d = r * n + i, r * n + j, (r + 1) * n + j, (r + 1) * n + i
+                    faces += [(a, b, c), (a, c, d)]
+            for start in (0, (len(rings) - 1) * n):
+                faces += [(start, start + i, start + i + 1) for i in range(1, n - 1)]
             middle = np.mean(local, axis=0)
             turned = []
             for a, b, c in faces:
                 pa, pb, pc = (np.array(local[k]) for k in (a, b, c))
-                out = np.cross(pb - pa, pc - pa) @ (pa + pb + pc - 3 * middle)
-                turned.append((a, b, c) if out >= 0 else (a, c, b))
+                normal = np.cross(pb - pa, pc - pa)
+                if normal @ normal < 1e-12:
+                    continue
+                turned.append((a, b, c) if normal @ (pa + pb + pc - 3 * middle) >= 0 else (a, c, b))
             mesh(material).add([t(*v) for v in local], turned)
+            mesh(material).data["smooth"] = True
 
-        sill, belt = 0.34, 0.34 + 0.50 * lift
-        loft(f["colour"], [(-2.22, sill), (2.22, sill), (2.25, sill + 0.28), (2.12, belt - 0.12), (1.0, belt), (-1.6, belt + 0.03),
-                           (-2.2, belt - 0.05), (-2.25, sill + 0.25)], 0.88)
-        top = belt + 0.50 * lift
-        back = -2.05 if f["tall"] else -1.62
-        loft("car_glass", [(0.95, belt - 0.01), (0.38, top), (back + 0.5 * (not f["tall"]) + 0.08, top), (back, belt + 0.02)], 0.78)
-        loft(f["colour"], [(0.42, top - 0.01), (0.36, top + 0.045), (back + 0.5 * (not f["tall"]) + 0.1, top + 0.045),
-                           (back + 0.5 * (not f["tall"]) + 0.04, top - 0.01)], 0.76)
-        block("rubber", (0, 0, 0.27), (4.2, 1.66, 0.16))
+        up = 0.14 if tall else 0.0
+        # Along the body: x, half width, underside, top of the body there.
+        stations = [(-2.30, 0.66, 0.44, 0.80 + up), (-2.24, 0.80, 0.36, 0.93 + up), (-1.65, 0.885, 0.30, 0.98 + up),
+                    (-0.90, 0.90, 0.30, 0.96 + up), (0.90, 0.90, 0.30, 0.93 + up), (1.60, 0.88, 0.30, 0.87 + up),
+                    (2.14, 0.81, 0.35, 0.76 + up), (2.30, 0.64, 0.44, 0.68 + up)]
+        skin(paint, [[(x, -0.8 * w, low), (x, -w, low + 0.10), (x, -w, high - 0.09), (x, -0.9 * w, high),
+                      (x, 0.9 * w, high), (x, w, high - 0.09), (x, w, low + 0.10), (x, 0.8 * w, low)]
+                     for x, w, low, high in stations])
+        belt, top = 0.95 + up, (1.74 if tall else 1.42)
+        base, crown = 0.83, 0.63
+        # The glass: where it meets the body at each end, and where the roof starts and stops.
+        tail, back, front, nose = (-2.22, -2.02, 0.34, 1.02) if tall else (-1.58, -0.80, 0.34, 1.0)
+        skin("car_glass", [[(x, -wide, z0), (x, -narrow, z1), (x, narrow, z1), (x, wide, z0)] for x, wide, narrow, z0, z1 in
+                           ((tail, base, base - 0.02, belt - 0.02, belt), (back, base, crown, belt - 0.02, top),
+                            (front, base, crown, belt - 0.02, top), (nose, base, base - 0.02, belt - 0.02, belt))])
+        skin(paint, [[(x, -crown - 0.015, top - 0.035), (x, -crown + 0.06, top + 0.03), (x, crown - 0.06, top + 0.03),
+                      (x, crown + 0.015, top - 0.035)] for x in (back - 0.03, front + 0.03)])
+        posts = [(nose, front), (tail, back), (-0.22, -0.22)] + ([(-1.15, -1.15)] if tall else [])
+        for low, high in posts:
+            for side in (-1, 1):
+                rod(paint, (low, side * (base + 0.004), belt - 0.01), (high, side * (crown + 0.004), top - 0.01), 0.035)
+        block("rubber", (0, 0, 0.30), (3.7, 1.5, 0.12))
         for x in (-1.38, 1.42):
             for y in (-0.9, 0.9):
                 rod("rubber", (x, y, 0.33), (x, y - math.copysign(0.24, y), 0.33), 0.33)
-                rod("car_trim", (x, y + math.copysign(0.005, y), 0.33), (x, y - math.copysign(0.02, y), 0.33), 0.19)
-        block("car_trim", (2.25, 0, sill + 0.12), (0.04, 1.5, 0.1))
-        block("car_trim", (-2.25, 0, sill + 0.12), (0.04, 1.5, 0.1))
+                rod("car_trim", (x, y + math.copysign(0.006, y), 0.33), (x, y - math.copysign(0.02, y), 0.33), 0.2)
+        for side in (-1, 1):
+            block("car_light", (2.255, side * 0.44, 0.60 + up), (0.12, 0.3, 0.09))
+            block("car_tail", (-2.265, side * 0.46, 0.71 + up), (0.11, 0.28, 0.1))
+            block(paint, (0.78, side * 0.96, belt + 0.06), (0.12, 0.13, 0.09))
+        block("car_trim", (2.285, 0, 0.5), (0.04, 1.2, 0.13))
+        block("car_trim", (-2.285, 0, 0.5), (0.04, 1.3, 0.1))
+        block("plastic_white", (-2.31, 0, 0.66 + up), (0.012, 0.3, 0.15))
     meshes.extend(m.data for m in made.values())
 
 
@@ -776,7 +803,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 4
+DRESSING_VERSION = 5
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1054,7 +1081,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 2
+HOME_DRESSING_VERSION = 3
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0

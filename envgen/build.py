@@ -687,6 +687,9 @@ def build_surface(
     rgb = rgb[:3]
     shown = open_ground(out, covering, tile.vertices) > 0
     labels, names, fit = surface.classify(rgb, shown, tile.quad_m, nir)
+    labels, moved = surface.without_islands(labels, tile.quad_m)
+    fit["islands"] = {"smaller_than_m2": surface.ISLAND_MAX_M2, "moved_fraction": moved}
+    fit["priors"].append(f"prior: a patch under {surface.ISLAND_MAX_M2:g} m2 alone inside another class is that class")
     if greenness:
         peak = _warp(greenness, site.crs, tile.west, tile.north, tile.quad_m, tile.vertices, Resampling.bilinear, [1])[0]
         labels, names, fit["seasonal_soil"] = surface.soil_that_grows(labels, names, peak, tile.quad_m)
@@ -1792,6 +1795,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
              sources.get("survey_orthophoto")] if site.mask_imagery else None,
             [sources["reflectance"]["sha256"], site.reflectance.date] if reflectance else None,
             [sha256_file(greenness), surface.GREENS_UP, surface.SOIL_MIN_WIDTH_M] if greenness else None,
+            surface.ISLAND_MAX_M2,
             (surface.BARE_NIR_INDEX, surface.BARE_GREEN_INDEX),
             surface.PURE_SHARE,
             surface.PURE_SUNLIT,
