@@ -52,6 +52,11 @@ MAJORITY_CELLS = 3
 GREENS_UP = 0.5
 # Only unvegetated ground at least this wide is judged by it: wider than a road with its shoulders. Hand-set.
 SOIL_MIN_WIDTH_M = 14.0
+# Ground that never greens up (its peak stays under the first number) and whose measured reflectance is this much
+# redder than it is blue, as a share of its brightness, is bare earth: a ball field's clay, a dirt yard. Concrete
+# and asphalt in the same scenes measure 0.02 to 0.10. A prior from few sites.
+NEVER_GREEN = 0.25
+EARTH_RED = 0.12
 
 # What is assumed where the data cannot say, listed in the manifest as priors.
 PRIOR_SINGLE_CLASS = GRASS
@@ -244,7 +249,8 @@ def classify(
     return labels, names, fit
 
 
-def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell_m: float) -> tuple[np.ndarray, list[str], dict]:
+def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell_m: float,
+                    redness: np.ndarray | None = None) -> tuple[np.ndarray, list[str], dict]:
     """Move open unvegetated ground that greens up in the growing season from paved to soil.
 
     `peak` is the highest vegetation index each cell reached over the season, on the labels' grid. A photo taken
@@ -252,6 +258,9 @@ def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell
     part them; but pavement never turns green, and a field does. Only green ground wider than a road is moved: the
     measurement's cells are ten metres across, so a lane or a path between lawns reads as green as its verges, and
     so does the rim of a car park.
+
+    `redness`, when given, is (R - B) / (R + G + B) of the measured reflectance on the same grid: ground that stays
+    bare all season and is that red is earth too, and moves with the fields.
     """
     record = {"index": "highest (NIR - R) / (NIR + R) of the growing season", "threshold": GREENS_UP,
               "judged_wider_than_m": SOIL_MIN_WIDTH_M}
@@ -260,6 +269,9 @@ def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell
     paved = labels == names.index(PAVED)
     radius = SOIL_MIN_WIDTH_M / 2 / cell_m
     green = np.nan_to_num(peak, nan=-1.0) >= GREENS_UP
+    if redness is not None:
+        record |= {"bare_earth": {"index": RED_INDEX, "threshold": EARTH_RED, "peak_under": NEVER_GREEN}}
+        green |= (np.nan_to_num(peak, nan=1.0) < NEVER_GREEN) & (np.nan_to_num(redness, nan=0.0) >= EARTH_RED)
 
     def opened(mask: np.ndarray) -> np.ndarray:
         """What is left of `mask` is at least the width everywhere. The tile's edge is not an edge of the ground."""

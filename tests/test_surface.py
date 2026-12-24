@@ -390,3 +390,15 @@ def test_a_small_patch_alone_in_another_class_is_given_to_it_and_a_large_one_or_
     assert cleaned[100:120, 100:120].all()
     assert cleaned[0:4, 0:4].all()
     assert moved == pytest.approx((48 + 4) / 200**2)
+
+
+def test_ground_that_never_greens_and_measures_red_is_earth_and_grey_ground_stays_paved():
+    labels = np.ones((120, 120), dtype=np.uint8)  # all paved
+    peak = np.full(labels.shape, 0.1, dtype=np.float32)
+    redness = np.full(labels.shape, 0.05, dtype=np.float32)
+    redness[20:60, 20:60] = 0.16  # a clay infield
+    redness[90:96, :] = 0.16  # a red strip too narrow to judge
+    moved, names, record = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0, redness)
+    soil = moved == names.index("soil")
+    assert soil[25:55, 25:55].all() and not soil[90:96].any() and not soil[70:85, 70:85].any()
+    assert record["bare_earth"]["threshold"] == surface.EARTH_RED
