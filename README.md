@@ -140,7 +140,9 @@ mrrsim up
 The packaged game takes live conditions on a local UDP port (`-EnvGenControl=PORT`, 8998 in `flight.json`,
 loopback only): send `time=18.5 rain=0.8 day=295` and it answers `ok`, or `unknown: ...` for words it does not
 know. The words are those of the `envgen.Set` console command. `shot=NAME` saves the window's picture to
-`Saved/Screenshots/EnvGen/NAME.png` beside the game. The launcher's `mrrsim weather rain=0.8` and a
+`Saved/Screenshots/EnvGen/NAME.png` beside the game, and `view=NORTH:EAST:ABOVE:YAW:PITCH` stands the player
+somewhere to look: metres from the map's origin, metres above the ground there, compass degrees, degrees up from
+level. The launcher's `mrrsim weather rain=0.8` and a
 flight script's `mrrsim_world.World().set(rain=0.8)` both use it.
 
 Checked on Unreal 5.8.4 with Project AirSim `6f61661`, in a one-tile map: one and two ArduPilot quadrotors took

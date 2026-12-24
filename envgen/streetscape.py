@@ -776,7 +776,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 3
+DRESSING_VERSION = 4
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -881,15 +881,59 @@ def _perimeter_stalls(lot):
     return stalls
 
 
+AISLE_M = 7.0
+
+
+def _interior_rows(lot):
+    """Double rows of head-in stalls through the middle of a lot, as car parks are laid out.
+
+    Rows run along the lot's long side, two stalls back to back on a spine, an aisle between rows and between
+    the rows and the stalls along the edge. Returns (stalls, lines): each stall as (a point 0.75 m in from the
+    spine, the direction into the stall), each line as two points across the spine between neighbouring stalls.
+    """
+    core = lot.buffer(-(STALL_DEPTH_M + AISLE_M))
+    if core.is_empty:
+        return [], []
+    frame = np.asarray(lot.minimum_rotated_rectangle.exterior.coords, float)
+    sides = [frame[i + 1] - frame[i] for i in range(2)]
+    long = max(sides, key=np.linalg.norm)
+    u = long / np.linalg.norm(long)
+    v = np.array([-u[1], u[0]])
+    corners = np.asarray(core.exterior.coords, float)
+    along, across = corners @ u, corners @ v
+    module = 2 * STALL_DEPTH_M + AISLE_M
+    stalls, lines = [], []
+    rows = np.arange(across.min() + STALL_DEPTH_M, across.max() - STALL_DEPTH_M + 1e-6, module)
+    places = np.arange(along.min(), along.max() - STALL_M + 1e-6, STALL_M)
+    for row in rows:
+        pairs = [shapely.Polygon([u * a + v * (row + d) for a, d in ((k, -STALL_DEPTH_M), (k + STALL_M, -STALL_DEPTH_M),
+                                                                     (k + STALL_M, STALL_DEPTH_M), (k, STALL_DEPTH_M))])
+                 for k in places]
+        kept = shapely.contains(core, np.array(pairs, dtype=object)) if pairs else []
+        for i, k in enumerate(places):
+            if not kept[i]:
+                continue
+            spine = u * (k + STALL_M / 2) + v * row
+            for side in (1.0, -1.0):
+                stalls.append((spine + v * side * STOP_SETBACK_M, v * side))
+            for edge, neighbour in ((k, i > 0 and kept[i - 1]), (k + STALL_M, False)):
+                # The line a stall shares with the one before it was drawn with that one.
+                if not neighbour:
+                    lines.append((u * edge + v * (row - STALL_DEPTH_M), u * edge + v * (row + STALL_DEPTH_M)))
+    return stalls, lines
+
+
 def _heading(vector):
     return round(math.degrees(math.atan2(vector[1], vector[0])), 3)
 
 
 CAR_STALL_SHARE = 0.3
-CAR_STALL_SETBACK_M = 2.9
+# From the wheel stop to the middle of a car whose front wheels stand against it.
+CAR_STALL_SETBACK_M = 1.85
 # Roughly how the cars on a street are painted. Priors for invented cars, not a record of any.
 CAR_COLOURS = (("car_white", 0.25), ("car_black", 0.2), ("car_grey", 0.2), ("car_silver", 0.15), ("car_blue", 0.1), ("car_red", 0.1))
 CAR_TALL_SHARE = 0.4
+MAX_LOT_CARS = 400
 
 
 def _car_look(rng):
@@ -929,6 +973,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
                         "uncertain; arms and heads are priors", 0.35, point=pole["point"], height_m=pole["height_m"],
                         heading_deg=0)
         stalls = _painted_stalls(lot, lines) if "evidence" in origins else []
+        painted = [s[0] for s in stalls]
         for stop, into in stalls:
             add("wheel_stop", "evidence", "stall between two visible painted lines; stop position and size are priors",
                 0.3, point=stop.round(3).tolist(), heading_deg=_heading((-into[1], into[0])))
@@ -946,16 +991,45 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
                     stalls.append((stop, into))
                     add("wheel_stop", "rule", "rule: a stop in every head-in stall that fits along the lot edge", 0.1,
                         point=stop.round(3).tolist(), heading_deg=_heading((-into[1], into[0])))
+            bays, drawn = [], set()
+            for stop, into in stalls:
+                if any(stop is p for p in painted):
+                    continue
+                # A painted line down each side of an edge stall; neighbours share one.
+                head, along = stop - into * STOP_SETBACK_M, np.array([-into[1], into[0]])
+                for side in (-STALL_M / 2, STALL_M / 2):
+                    a = head + along * side
+                    key = (round(float(a[0]) * 2), round(float(a[1]) * 2))
+                    if key not in drawn:
+                        drawn.add(key)
+                        bays.append((a, a + into * STALL_DEPTH_M))
+            rows = []
+            if lot.area >= MIN_POLE_LOT_M2:
+                rows, inner = _interior_rows(lot)
+                bays += inner
+                rows = [r for r in rows if all(math.dist(r[0], s) >= STALL_DEPTH_M + 1 for s in painted)]
+                stalls.extend(rows)
+            for a, b in bays:
+                if all(math.dist((a + b) / 2, s) >= STALL_DEPTH_M + 1 for s in painted):
+                    features.append({"id": f"lot-rule-{len(features)}", "type": "line", "origin": "rule",
+                                     "evidence": "rule: stalls along a lot's edges and in double rows through a large lot are "
+                                                 "painted; no paint seen here",
+                                     "confidence": 0.1, "points": [a.round(3).tolist(), b.round(3).tolist()],
+                                     "material": "paint_white", "width_m": 0.1})
         if "invented" not in origins:
             continue
-        # A share of the stalls has a car standing in it: more in a small lot than a big one, never a car seen in
-        # the photo, and each one's colour and build drawn from where it stands.
+        standing = [f["point"] for f in features if f["type"] == "light_pole"] + poles
+        # No more cars than a lot of a few hundred would hold, so a storage yard is not a sea of them.
+        share = min(CAR_STALL_SHARE, MAX_LOT_CARS / max(len(stalls), 1))
+        # A share of the stalls has a car standing in it, never a car seen in the photo, and each one's colour and
+        # build drawn from where it stands. `into` points from the stall's head into the lot; most cars nose in.
         for stop, into in stalls:
             rng = np.random.default_rng([int(round(stop[0] * 10)) & 0xFFFFFF, int(round(stop[1] * 10)) & 0xFFFFFF])
-            spot = stop - into * CAR_STALL_SETBACK_M
-            if rng.random() < CAR_STALL_SHARE and lot.contains(shapely.Point(spot - into * 2.3)):
+            spot = stop + into * CAR_STALL_SETBACK_M
+            if (rng.random() < share and lot.contains(shapely.Point(spot + into * 2.3))
+                    and all(math.dist(spot, p) > 2.6 for p in standing)):
                 add("car", "invented", "invented: a parked car in a stall; no vehicle was observed here", 0.0,
-                    point=spot.round(3).tolist(), heading_deg=_heading(into if rng.random() < 0.85 else -into),
+                    point=spot.round(3).tolist(), heading_deg=_heading(-into if rng.random() < 0.85 else into),
                     **_car_look(rng))
         if lot.area >= MIN_CLUTTER_LOT_M2:
             centre = np.asarray(lot.centroid.coords[0])
@@ -975,7 +1049,8 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
                                 point=point.round(3).tolist(), heading_deg=_heading(side), stack=stack)
                     break
     # Validate like an inventory feature, which also fills each type's defaults.
-    return [_feature(f, tile)[0] for f in features if all(abs(c) <= half for c in f["point"])]
+    return [_feature(f, tile)[0] for f in features
+            if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
 HOME_DRESSING_VERSION = 2

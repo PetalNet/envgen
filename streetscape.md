@@ -255,10 +255,14 @@ Artwork reference: the official athletics logos, kept in local assets.
 - `evidence`: a lot pole where a mapped `highway=street_lamp` stands or where a thin shadow runs straight down-sun
   from a point (height from its length and the fitted sun elevation), and a wheel stop in each stall between two
   visible painted lines.
-- `rule`: poles on a 30 m grid in lots of 2000 m² or more, and a wheel stop in every head-in stall that fits along a
-  lot edge.
-- `invented` (default): a dumpster with pallets in a far corner of lots of 1500 m² or more. These are not evidence of
-  anything. No level places parked cars.
+- `rule`: poles on a 30 m grid in lots of 2000 m² or more; a wheel stop in every head-in stall that fits along a
+  lot edge, with a painted line down each side; and, in lots of 2000 m² or more, double rows of painted stalls
+  through the middle, along the lot's long side, with a 7 m aisle between rows and before the edge stalls. No rule
+  paint is drawn within 6.5 m of a stall whose paint was seen.
+- `invented` (default): a dumpster with pallets in a far corner of lots of 1500 m² or more, and a parked car in
+  three stalls in ten, at most about 400 to a lot, most of them nose-in, none within reach of a pole. A car is a
+  generic shape in one of six colours, low or tall; it copies no vehicle and none was observed where it stands.
+  These are not evidence of anything.
 
 `none` turns dressing off. Every feature carries `origin` (`evidence` when absent). The output keeps it on each
 evidence row, counts features per origin under `origins`, and tags rule and invented meshes with `origin`; Unreal

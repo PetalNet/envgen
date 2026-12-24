@@ -11,6 +11,8 @@
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
@@ -442,6 +444,34 @@ void AEnvGenEnvironment::ReadControlPort()
 			if (!Name.IsEmpty())
 			{
 				FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/EnvGen") / Name.Left(64) + TEXT(".png"), false, false);
+			}
+		}
+		// "view=NORTH:EAST:ABOVE:YAW:PITCH" stands the first player there to look: metres north and east of the map's
+		// origin, metres above the ground at that spot, compass degrees, and degrees up from level.
+		FString View;
+		if (FParse::Value(*Words, TEXT("view="), View))
+		{
+			Words.ReplaceInline(*(TEXT("view=") + View), TEXT(""));
+			TArray<FString> Parts;
+			View.ParseIntoArray(Parts, TEXT(":"));
+			APlayerController* Player = GetWorld()->GetFirstPlayerController();
+			if (Parts.Num() >= 3 && Player)
+			{
+				FVector Spot(FCString::Atod(*Parts[0]) * 100.0, FCString::Atod(*Parts[1]) * 100.0, 0.0);
+				FHitResult Ground;
+				FCollisionQueryParams Query(TEXT("EnvGenView"), true);
+				Query.AddIgnoredActor(Player->GetPawn());
+				if (GetWorld()->LineTraceSingleByChannel(Ground, Spot + FVector(0, 0, 1000000.0), Spot - FVector(0, 0, 1000000.0), ECC_WorldStatic, Query))
+				{
+					Spot.Z = Ground.Location.Z;
+				}
+				Spot.Z += FCString::Atod(*Parts[2]) * 100.0;
+				const FRotator Facing(Parts.Num() > 4 ? FCString::Atod(*Parts[4]) : 0.0, Parts.Num() > 3 ? FCString::Atod(*Parts[3]) : 0.0, 0.0);
+				if (APawn* Pawn = Player->GetPawn())
+				{
+					Pawn->TeleportTo(Spot, FRotator(0, Facing.Yaw, 0), false, true);
+				}
+				Player->SetControlRotation(Facing);
 			}
 		}
 		const FString Unknown = SetFromText(Words);
