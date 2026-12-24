@@ -39,7 +39,7 @@ STEP_M = 63.0
 # One Landscape holds a tile up to this side at half a metre. Larger maps are several tiles.
 MAX_TILE_M = 1008.0
 # What a resolve finds; a site resolved by an earlier version is resolved again. 2: the growing season's greenness.
-VERSION = 2
+VERSION = 3
 # The coarse surround is this many times the tile's side.
 CONTEXT_FACTOR = 4
 

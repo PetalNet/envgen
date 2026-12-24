@@ -34,6 +34,10 @@ LANE_M = 3.5
 CENTRE_LINED = {"trunk", "primary", "secondary", "tertiary"}
 CENTRE_LINE_M = 0.1
 CENTRE_LINE_GAP_M = 0.3
+# The same roads get a solid white line this far in from each edge, open wherever another road joins. Priors.
+EDGE_LINE_INSET_M = 0.3
+EDGE_LINE_M = 0.1
+JUNCTION_CORNER_M = 2.0
 
 CLASSES = {
     "motorway": (11.0, "asphalt"),
@@ -301,7 +305,7 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
                     "evidence": f"OpenStreetMap way {way['id']} centreline, highway={tags['highway']}; {source}",
                 }
             )
-    # Through roads carry a double yellow centre line; smaller streets are mostly unpainted.
+    # Through roads carry a double yellow centre line and white edge lines; smaller streets are mostly unpainted.
     centre_lines = 0
     inner = box(-half + 0.5, -half + 0.5, half - 0.5, half - 0.5)
     for way in roads:
@@ -311,25 +315,42 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
         points = local(way)
         if len(points) < 2:
             continue
-        for side, offset in enumerate((-CENTRE_LINE_GAP_M / 2, CENTRE_LINE_GAP_M / 2)):
-            kept = LineString(points).simplify(0.1).offset_curve(offset).intersection(inner)
-            runs = [kept] if kept.geom_type == "LineString" else [g for g in getattr(kept, "geoms", []) if g.geom_type == "LineString"]
-            for index, run in enumerate(runs):
-                # Rounded to the millimetre, no two neighbouring points may coincide.
-                line = []
-                for point in run.coords:
-                    point = [round(c, 3) for c in point[:2]]
-                    if not line or math.hypot(point[0] - line[-1][0], point[1] - line[-1][1]) >= 0.05:
-                        line.append(point)
-                if run.length < 2 or len(line) < 2:
-                    continue
-                features.append({"id": f"osm-way-{way['id']}-centre-{side}-{index}", "type": "line",
-                                 "material": "paint_yellow", "width_m": CENTRE_LINE_M,
-                                 "points": line,
-                                 "confidence": INFERRED_CONFIDENCE,
-                                 "evidence": f"OpenStreetMap way {way['id']}, highway={tags['highway']}, two-way; "
-                                 "a double yellow centre line is inferred for a through road, dimensions are MUTCD priors"})
-                centre_lines += 1
+        centre = LineString(points).simplify(0.1)
+        width, _ = _width(tags)
+        joining = union_all([
+            LineString(other).buffer(_width(o["tags"])[0] / 2 + JUNCTION_CORNER_M, cap_style="flat")
+            for o in roads
+            if o is not way and len(other := local(o)) >= 2 and set(o["nodes"]) & set(way["nodes"])
+            # The same road carrying on past its end is no junction.
+            and not (o["tags"]["highway"] == tags["highway"] and {way["nodes"][0], way["nodes"][-1]} & {o["nodes"][0], o["nodes"][-1]})
+        ])
+        edge = width / 2 - EDGE_LINE_INSET_M
+        for name, material, line_width, offsets in (
+            ("centre", "paint_yellow", CENTRE_LINE_M, (-CENTRE_LINE_GAP_M / 2, CENTRE_LINE_GAP_M / 2)),
+            ("edge", "paint_white", EDGE_LINE_M, (-edge, edge)),
+        ):
+            why = "a double yellow centre line" if name == "centre" else "a white edge line, open at junctions,"
+            for side, offset in enumerate(offsets):
+                kept = centre.offset_curve(offset).intersection(inner)
+                if name == "edge":
+                    kept = kept.difference(joining)
+                runs = [kept] if kept.geom_type == "LineString" else [g for g in getattr(kept, "geoms", []) if g.geom_type == "LineString"]
+                for index, run in enumerate(runs):
+                    # Rounded to the millimetre, no two neighbouring points may coincide.
+                    line = []
+                    for point in run.coords:
+                        point = [round(c, 3) for c in point[:2]]
+                        if not line or math.hypot(point[0] - line[-1][0], point[1] - line[-1][1]) >= 0.05:
+                            line.append(point)
+                    if run.length < 2 or len(line) < 2:
+                        continue
+                    features.append({"id": f"osm-way-{way['id']}-{name}-{side}-{index}", "type": "line",
+                                     "material": material, "width_m": line_width,
+                                     "points": line,
+                                     "confidence": INFERRED_CONFIDENCE,
+                                     "evidence": f"OpenStreetMap way {way['id']}, highway={tags['highway']}, two-way; "
+                                     f"{why} is inferred for a through road, dimensions are MUTCD priors"})
+                    centre_lines += name == "centre"
     crosswalks = 0
     node_tags = {e["id"]: e.get("tags", {}) for e in osm["elements"] if e["type"] == "node"}
     for ident, node_tag in node_tags.items():
