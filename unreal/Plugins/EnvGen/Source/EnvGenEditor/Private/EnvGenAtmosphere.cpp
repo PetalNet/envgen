@@ -65,7 +65,8 @@ bool AddEnvGenAtmosphere(UWorld* World, const FEnvGenLighting& Lighting, TArray<
 	UMaterialInstanceConstant* FairWeather = NewObject<UMaterialInstanceConstant>(CloudPackage, TEXT("M_AtmosphereClouds"), RF_Public | RF_Standalone);
 	FAssetRegistryModule::AssetCreated(FairWeather);
 	FairWeather->SetParentEditorOnly(CloudMaterial);
-	FairWeather->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Cloud_GlobalCoverage")), 0.25f);
+	// The same sky the environment actor gives cloud cover 0.25: scattered cumulus, about a third of the sky.
+	FairWeather->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Cloud_GlobalCoverage")), -0.15f);
 	FairWeather->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Cloud_GlobalDensity")), 0.3f);
 	FairWeather->PostEditChange();
 	CloudPackage->MarkPackageDirty();

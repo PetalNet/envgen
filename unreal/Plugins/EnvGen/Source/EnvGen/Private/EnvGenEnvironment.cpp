@@ -70,9 +70,9 @@ namespace
 	// How cloud cover, 0 to 1, drives the engine's cloud material: its coverage and density at a clear sky, at
 	// the fair-weather sky the build was lit for (cover 0.25), and at a full deck. Console variables, so a project
 	// with its own taste in skies can retune them.
-	TAutoConsoleVariable<float> CloudCoverageClear(TEXT("envgen.Cloud.CoverageClear"), -0.35f, TEXT("The cloud material's coverage at cloud cover 0."));
-	TAutoConsoleVariable<float> CloudCoverageFair(TEXT("envgen.Cloud.CoverageFair"), 0.25f, TEXT("The cloud material's coverage at cloud cover 0.25."));
-	TAutoConsoleVariable<float> CloudCoverageFull(TEXT("envgen.Cloud.CoverageFull"), 0.6f, TEXT("The cloud material's coverage at cloud cover 1."));
+	TAutoConsoleVariable<float> CloudCoverageClear(TEXT("envgen.Cloud.CoverageClear"), -0.5f, TEXT("The cloud material's coverage at cloud cover 0."));
+	TAutoConsoleVariable<float> CloudCoverageFair(TEXT("envgen.Cloud.CoverageFair"), -0.15f, TEXT("The cloud material's coverage at cloud cover 0.25."));
+	TAutoConsoleVariable<float> CloudCoverageFull(TEXT("envgen.Cloud.CoverageFull"), 0.45f, TEXT("The cloud material's coverage at cloud cover 1."));
 	TAutoConsoleVariable<float> CloudDensityFair(TEXT("envgen.Cloud.DensityFair"), 0.3f, TEXT("The cloud material's density up to cloud cover 0.25."));
 	TAutoConsoleVariable<float> CloudDensityFull(TEXT("envgen.Cloud.DensityFull"), 0.3f, TEXT("The cloud material's density at cloud cover 1."));
 

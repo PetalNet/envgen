@@ -56,7 +56,9 @@ Nothing about the time or the weather is fixed when a map is built. Every map ha
 
 `time` is local solar time in hours and `day` the day of the year; the sun's path comes from the site's latitude,
 and below the horizon the same light becomes the moon. `cloud`, `fog`, `rain`, `snow` (lying) and `snowfall`
-(falling) run from 0 to 1. Exposure follows the light as a camera's would unless `bExposureFollowsLight` is cleared.
+(falling) run from 0 to 1. `cloud` 0 is a clear sky, 0.25 scattered cumulus, 0.5 mostly cloudy and 0.75 up a
+grey deck; how it drives the engine's cloud material is in the `envgen.Cloud.*` console variables. Exposure follows
+the light as a camera's would unless `bExposureFollowsLight` is cleared.
 Until something is set, a map shows the light its build fitted to the imagery; where that hour is after dark on the
 target date, the map opens nearer noon and its manifest says so.
 
