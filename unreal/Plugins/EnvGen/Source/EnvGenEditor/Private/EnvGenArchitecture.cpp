@@ -418,15 +418,17 @@ void FStyle::AddDetails(const TArray<TArray<FVector2D>>& Rings, double RoofZ, co
 					const double Scale = FMath::Min(1.0, (Top-FloorBase-95)/171);
 					if (Scale < 0.65) { continue; }
 					const double Z = FMath::Min(FloorBase+175, Top-35-85.5*Scale);
-					const FVector At = World(Point, Z)+Out*7;
+					// Frames stand a few centimetres proud and the glass sits back in them: a window is in its wall, not on it.
+					const FVector At = World(Point, Z)+Out*3;
 					for (const double Side : {-1.0, 1.0})
 					{
-						Box(At+Tangent*(Side*(64*WindowRatio+4.25)), Tangent, Out, FVector(8.5, 14, 155*Scale), Trim, Emit);
-						Box(At+FVector(0, 0, Side*73*Scale), Tangent, Out, FVector(128*WindowRatio, 14, 9*Scale), Trim, Emit);
+						Box(At+Tangent*(Side*(64*WindowRatio+4.25)), Tangent, Out, FVector(8.5, 8, 155*Scale), Trim, Emit);
+						Box(At+FVector(0, 0, Side*73*Scale), Tangent, Out, FVector(128*WindowRatio, 8, 9*Scale), Trim, Emit);
 					}
-					Box(At+Out*3, Tangent, Out, FVector(128*WindowRatio, 5, 137*Scale), Window, Emit);
-					if (!bEnd) { Box(At+Out*6, Tangent, Out, FVector(4, 5, 140*Scale), DarkMetal, Emit); }
-					Box(At-FVector(0, 0, 81*Scale)+Out*10, Tangent, Out, FVector(156*WindowRatio, 30, 9*Scale), Trim, Emit);
+					Box(At, Tangent, Out, FVector(128*WindowRatio, 4, 137*Scale), Window, Emit);
+					if (!bEnd) { Box(At+Out*2, Tangent, Out, FVector(4, 4, 140*Scale), DarkMetal, Emit); }
+					// A sill stands a hand's width proud of the wall; deeper, its shadow reads as a dark panel under the window.
+					Box(At-FVector(0, 0, 81*Scale)+Out*5, Tangent, Out, FVector(156*WindowRatio, 14, 9*Scale), Trim, Emit);
 				}
 			}
 		}

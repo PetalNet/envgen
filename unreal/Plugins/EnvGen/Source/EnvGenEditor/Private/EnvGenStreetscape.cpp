@@ -160,9 +160,10 @@ float aggregate=lerp(.5,n.hash(floor(q*140)),visible);
 float modulation=.90+.14*broad+.12*(aggregate-.5);
 float crack=0;
 if (%d==1) {
- float stones=lerp(.5,n.value(q*35),1-smoothstep(.25,1.,length(fwidth(q*35))));
+ float2 turned=float2(q.x*.8-q.y*.6,q.x*.6+q.y*.8), other=float2(q.x*.34+q.y*.94,q.y*.34-q.x*.94);
+ float stones=lerp(.5,(n.value(turned*35)+n.value(other*61+7.3)+n.value(q*97+3.1))/3,1-smoothstep(.25,1.,length(fwidth(q*35))));
  float close=1-smoothstep(.012,.075,length(fwidth(q)));
- modulation*=.78+.40*stones+.10*(wear-.5)+close*(.22*(wear-.5)+.12*(stones-.5));
+ modulation*=.74+.52*stones+.10*(wear-.5)+close*(.22*(wear-.5)+.18*(stones-.5));
  float2 warp=q+float2(sin(q.y*.8),sin(q.x*.7))*.24;
  float2 seam=abs(frac(warp/4)-.5)*4;
  float fw=max(length(fwidth(q)),.0001);
@@ -174,6 +175,11 @@ if (%d==2) {
  float fw=max(length(fwidth(q)),.0001);
  crack=(1-smoothstep(max(0.,.012-fw),.012+fw,min(joint.x,joint.y)))*min(1.,.012/fw);
  modulation*=1-.48*crack;
+ // Slabs weather apart: each its own shade, mottled and stained, darker along the joints where water sits.
+ float slab=n.hash(floor(q/1.5));
+ float grime=1-smoothstep(.0,.12,min(joint.x,joint.y));
+ float stain=smoothstep(.62,.9,n.value(q*.9+11.))*n.value(q*5.);
+ modulation*=(.93+.12*slab)*(.94+.14*(wear-.5)+.08*(n.value(q*11)-.5))*(1-.10*grime)*(1-.22*stain);
 }
 if (%d==3) modulation*=.9+.16*wear;
 if (%d==4) modulation*=.80+.32*wear;
