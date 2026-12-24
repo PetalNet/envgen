@@ -150,17 +150,25 @@ void AEnvGenEnvironment::Apply()
 	const float Murk = FMath::Clamp(FMath::Max(Conditions.Fog, 0.35f * Conditions.Rain), 0.0f, 1.0f);
 	// The sun's own light fades out through civil twilight; below that the same light is the moon.
 	const double Up = FMath::Clamp((Elevation - SunFadeEndDeg) / (SunFadeStartDeg - SunFadeEndDeg), 0.0, 1.0);
-	const double Moon = FMath::Clamp((SunFadeEndDeg - Elevation) / 2.0, 0.0, 1.0);
+	// The moon is up before the last of the sun's light has gone, so dusk never passes through black: the one
+	// light is whichever of the two is the brighter, and `Moon` is the moon's share of it.
+	const double MoonRise = FMath::Clamp((-2.0 - Elevation) / 4.0, 0.0, 1.0);
 	// Fair-weather cloud is the build's own sky, so it changes nothing. A full deck scatters most of the beam
 	// into the sky's light, which the cloud layer itself does; the beam keeps the quarter that still has a direction.
 	const double Overcast = FMath::Clamp((Cloud - 0.25) / 0.75, 0.0, 1.0);
 	const double Through = FMath::Lerp(1.0, 0.25, FMath::Pow(Overcast, 1.5));
 	// Lux on a surface facing the light, and on level ground, as the camera's exposure is set for.
-	const double BeamLux = SunLux(FMath::Max(Elevation, LowestBeamDeg)) * Up * Up * Through + MoonLux * Moon * Through;
+	const double SunPart = SunLux(FMath::Max(Elevation, LowestBeamDeg)) * Up * Up * Through;
+	const double MoonPart = MoonLux * MoonRise * Through;
+	const double Moon = MoonPart / FMath::Max(MoonPart + SunPart, 1e-9);
+	const bool bMoonLeads = MoonPart > SunPart;
+	const double BeamLux = FMath::Max(SunPart, MoonPart);
 	const double SkyLux = SunLux(FMath::Max(Elevation, 5.0)) * SkyShareOfSun
 		* FMath::Max(FMath::Sin(FMath::DegreesToRadians(FMath::Max(Elevation, 0.0))), 0.08)
-		* (Elevation < 0 ? FMath::Pow(2.0, Elevation * 1.1) : 1.0) * FMath::Lerp(1.0, 0.7, Overcast);
-	const double BeamHeightDeg = Moon > 0 ? FMath::Clamp(-Elevation, 15.0, 60.0) : FMath::Max(Elevation, LowestBeamDeg);
+		* (Elevation < 0 ? FMath::Pow(2.0, Elevation * 1.1) : 1.0) * FMath::Lerp(1.0, 0.7, Overcast)
+		// The engine's sky is lit by the beam, so it dims as the beam fades; a meter set for more would read black.
+		* (Elevation < SunFadeStartDeg ? FMath::Max(Up * Up, 0.0) : 1.0);
+	const double BeamHeightDeg = bMoonLeads ? FMath::Clamp(-Elevation, 15.0, 60.0) : FMath::Max(Elevation, LowestBeamDeg);
 	// What a meter reads: level ground under a high sun, and the surfaces that face a low one.
 	const double GroundLux = BeamLux * FMath::Max(FMath::Sin(FMath::DegreesToRadians(BeamHeightDeg)), 0.4) + SkyLux + MoonLux * 0.1 * Moon;
 
@@ -170,7 +178,7 @@ void AEnvGenEnvironment::Apply()
 	{
 		UDirectionalLightComponent* Beam = CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
 		// +X is grid north, +Y east; light travels away from its source. The moon stands opposite the sun.
-		const double GridAzimuth = Azimuth + TrueNorthFromGridNorthDeg + (Moon > 0 ? 180.0 : 0.0);
+		const double GridAzimuth = Azimuth + TrueNorthFromGridNorthDeg + (bMoonLeads ? 180.0 : 0.0);
 		Sun->SetActorRotation(FRotator(-BeamHeightDeg, GridAzimuth + 180.0, 0));
 		// The atmosphere dims the beam along its path; the light is given the strength above it that leaves
 		// the wanted lux at the ground.
