@@ -484,7 +484,7 @@ pixels, where noise flattens the slope, and would take most of the contrast out.
 curve as sRGB is a prior, as are the limit of one stop either way (lot paint on asphalt clips there) and the fade over 2 cells at the edge of hidden ground; the manifest's `detail.priors` lists them. The source is the imagery's date (2024-08 on the real tile), not the target date's, so
 a row mown since is not in it. The ratio is a 2048 pixel texture, uncompressed (block compression has steps of about 5 % in a channel, as large as the rows it carries): 16 MB, about 22 with mips.
 
-The class weights blend around one half (`EdgeSharpness` 0.35, a look), moved
+The class weights blend around one half (`EdgeSharpness` 0.04, a look: wider leaves bare grass-coloured ground past the last blade), moved
 by 0.15 of the scan's relief, centred on 0.5 as if each scan's relief averaged one half (a look): a weightmap texel is 0.5 m and its ramp reads as a blur several metres wide from the
 air.
 
