@@ -2588,7 +2588,9 @@ float spot; VN(Here.xy/37.0,spot);
 float stain=smoothstep(0.80,0.95,spot)*smoothstep(0.45,0.7,wear);
 // Old paving cracks into plates a few metres across, more in some stretches than others; where a crew has been
 // round, the cracks are run over with a band of black sealant.
-float2 bent=Here.xy+float2(sin(Here.y/190.0),sin(Here.x/170.0))*45.0;
+float wa; VN(Here.xy/140.0+3.0,wa); float wb; VN(Here.xy/140.0+41.0,wb);
+float wc; VN(Here.xy/31.0+7.0,wc); float wd; VN(Here.xy/31.0+23.0,wd);
+float2 bent=Here.xy+float2(sin(Here.y/190.0),sin(Here.x/170.0))*45.0+(float2(wa,wb)-0.5)*90.0+(float2(wc,wd)-0.5)*14.0;
 float2 cell=floor(bent/350.0), within=frac(bent/350.0);
 float nearest=8, second=8;
 for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++)
@@ -2601,14 +2603,17 @@ float edge=(second-nearest)*175.0;
 float pixel=max(length(ddx(Here.xy)),length(ddy(Here.xy)));
 float age; VN(Here.xy/2300.0+5.0,age);
 float seal; VN(Here.xy/900.0+9.0,seal);
-float sealed=smoothstep(0.60,0.66,seal);
-float width=lerp(1.0,4.5,sealed);
-float crack=(1-smoothstep(width-pixel,width+pixel,edge))*saturate(2.5*width/max(pixel,0.01))*smoothstep(0.38,0.55,age);
+float sealed=smoothstep(0.70,0.76,seal);
+float width=lerp(0.6,2.2,sealed);
+// A crack runs a way and stops; only the sealed ones were followed end to end.
+float run; VN(Here.xy/120.0+13.0,run);
+float broken=lerp(smoothstep(0.42,0.52,run),1.0,sealed);
+float crack=(1-smoothstep(width-pixel,width+pixel,edge))*saturate(2.5*width/max(pixel,0.01))*smoothstep(0.5,0.66,age)*broken;
 // Along a crack the surface has taken in water and dirt, and is a shade darker for a hand's width either side.
-float damp=(1-smoothstep(0.0,14.0,edge))*smoothstep(0.38,0.55,age)*saturate(20.0/max(pixel,0.01));
+float damp=(1-smoothstep(0.0,10.0,edge))*smoothstep(0.5,0.66,age)*broken*saturate(20.0/max(pixel,0.01));
 #undef VN
 #undef H
-return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain)*(1-0.07*damp)*lerp(1.0,lerp(0.45,0.22,sealed),crack);)");
+return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain)*(1-0.05*damp)*lerp(1.0,lerp(0.55,0.3,sealed),crack);)");
 				LayerBase = Worn;
 			}
 			Albedo->A.Connect(0, LayerBase);

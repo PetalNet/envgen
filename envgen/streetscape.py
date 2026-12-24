@@ -622,6 +622,17 @@ def _prop(f, meshes, priors):
                     base = len(vertices)
                     vertices += [quad[a], quad[b], quad[c]]
                     faces.append((base, base + 1, base + 2) if normal @ (pa + pb + pc - 3 * middle) >= 0 else (base, base + 2, base + 1))
+        # The plan never quite closes to a point, so each end is capped: grille at the nose, paint at the tail.
+        for ring, material in ((rings[0], paint), (rings[-1], "car_trim")):
+            vertices, faces = parts.setdefault(material, ([], []))
+            for k in range(1, count - 1):
+                pa, pb, pc = (np.array(ring[i]) for i in (0, k, k + 1))
+                normal = np.cross(pb - pa, pc - pa)
+                if normal @ normal < 1e-14:
+                    continue
+                base = len(vertices)
+                vertices += [ring[0], ring[k], ring[k + 1]]
+                faces.append((base, base + 1, base + 2) if normal[0] * ring[0][0] >= 0 else (base, base + 2, base + 1))
         for material, (vertices, faces) in parts.items():
             # Corners shared between patches are one vertex, so the shell shades as one surface.
             index, unique = {}, []
@@ -647,9 +658,9 @@ def _prop(f, meshes, priors):
             for side in (-1, 1):
                 y = side * half_width * (1 - abs(x / half_length) ** 4.5) ** (1 / 4.5)
                 # The arch is the dark gap round the tyre; the rim sits a finger's depth inside the tyre wall.
-                wheel("rubber", x, y + side * 0.003, y - side * 0.3, 0.41 + up * 0.25)
+                wheel("rubber", x, y + side * 0.002, y - side * 0.3, 0.385 + up * 0.25)
                 wheel("rubber", x, y + side * 0.010, y - side * 0.23, 0.335 + up * 0.25)
-                wheel("car_wheel", x, y + side * 0.014, y - side * 0.05, 0.215 + up * 0.15)
+                wheel("car_wheel", x, y + side * 0.014, y - side * 0.05, 0.2 + up * 0.15)
                 wheel("rubber", x, y + side * 0.017, y - side * 0.05, 0.05)
         for side in (-1, 1):
             block(paint, (0.86, side * 0.985, 0.99 + up), (0.1, 0.17, 0.11))
@@ -852,7 +863,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 6
+DRESSING_VERSION = 7
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1130,7 +1141,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 4
+HOME_DRESSING_VERSION = 5
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0
