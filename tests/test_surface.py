@@ -377,3 +377,39 @@ def test_a_field_running_off_the_tile_is_still_a_field():
     labels = np.ones((60, 60), dtype=np.uint8)
     moved, names, _ = surface.soil_that_grows(labels, ["grass", "paved"], np.full((60, 60), 0.8, dtype=np.float32), 1.0)
     assert (moved == 2).all()
+
+
+def test_a_small_patch_alone_in_another_class_is_given_to_it_and_a_large_one_or_one_at_the_edge_is_kept():
+    labels = np.zeros((200, 200), dtype=np.uint8)
+    labels[50:56, 50:58] = 1  # 48 m2 of paving in a lawn: a blot
+    labels[100:120, 100:120] = 1  # 400 m2: a pad
+    labels[0:4, 0:4] = 1  # small, but it runs off the tile and may be the corner of something large
+    labels[108:110, 108:110] = 0  # a tuft in the pad
+    cleaned, moved = surface.without_islands(labels, 1.0)
+    assert not cleaned[50:56, 50:58].any()
+    assert cleaned[100:120, 100:120].all()
+    assert cleaned[0:4, 0:4].all()
+    assert moved == pytest.approx((48 + 4) / 200**2)
+
+
+def test_ground_that_never_greens_and_measures_red_is_earth_and_grey_ground_stays_paved():
+    labels = np.ones((120, 120), dtype=np.uint8)  # all paved
+    peak = np.full(labels.shape, 0.1, dtype=np.float32)
+    redness = np.full(labels.shape, 0.05, dtype=np.float32)
+    redness[20:60, 20:60] = 0.16  # a clay infield
+    redness[90:96, :] = 0.16  # a red strip too narrow to judge
+    moved, names, record = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0, redness)
+    soil = moved == names.index("soil")
+    assert soil[25:55, 25:55].all() and not soil[90:96].any() and not soil[70:85, 70:85].any()
+    assert record["bare_earth"]["threshold"] == surface.EARTH_RED
+
+
+def test_ground_that_greens_up_and_is_green_on_the_date_is_grass_and_a_field_bare_on_the_date_is_soil():
+    labels = np.ones((120, 120), dtype=np.uint8)
+    peak = np.full(labels.shape, 0.8, dtype=np.float32)
+    now = np.full(labels.shape, 0.15, dtype=np.float32)
+    now[:, 60:] = 0.7  # the east half is a mown pitch, green on the date
+    moved, names, record = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0, now=now)
+    assert (moved[:, :55] == names.index("soil")).all() and (moved[:, 65:] == names.index("grass")).all()
+    assert record["in_leaf_on_the_date"]["to_grass_fraction"] == pytest.approx(0.5, abs=0.02)
+    assert record["moved_fraction"] == pytest.approx(0.5, abs=0.02)

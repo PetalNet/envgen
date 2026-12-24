@@ -816,13 +816,33 @@ def test_lot_dressing_levels_add_rule_and_invented_props_tagged_apart_from_evide
     assert (stop["type"], stop["origin"]) == ("wheel_stop", "evidence")
     assert stop["point"] == pytest.approx([1.35, -19.5 + 0.75], abs=0.01)
     rule = [f for f in by_level["rule"] if f["origin"] == "rule"]
-    assert {f["type"] for f in rule} == {"light_pole", "wheel_stop"}
+    assert {f["type"] for f in rule} == {"light_pole", "wheel_stop", "line"}
     # No rule stop lands in the painted stall, and every rule pole keeps 6 m inside the lot.
-    assert all(math.dist(f["point"], stop["point"]) >= 2 for f in rule)
+    assert all(math.dist(f["point"], stop["point"]) >= 2 for f in rule if "point" in f)
+    # Rule paint: a line down each side of every edge stall, and double rows through the middle with an aisle
+    # between them and the edge stalls. None is drawn over the painted stall that was seen.
+    paint = [f for f in rule if f["type"] == "line"]
+    assert all(f["material"] == "paint_white" and math.dist(*f["points"]) in (pytest.approx(5.5), pytest.approx(11.0)) for f in paint)
+    assert any(math.dist(*f["points"]) == pytest.approx(11.0) for f in paint)
+    assert all(math.dist(np.mean(f["points"], axis=0), stop["point"]) >= 6.5 for f in paint)
+    for f in paint:
+        if math.dist(*f["points"]) == pytest.approx(11.0):
+            assert all(abs(p[0]) <= 30 - 12.5 + 0.01 and abs(p[1]) <= 20 - 12.5 + 0.01 for p in f["points"])
     assert all(max(abs(f["point"][0]) - 24, abs(f["point"][1]) - 14) <= 0 for f in rule if f["type"] == "light_pole")
     invented = {f["type"] for f in by_level["invented"] if f["origin"] == "invented"}
-    # No level places vehicles.
-    assert invented == {"dumpster", "pallet"}
+    assert invented == {"dumpster", "pallet", "car"}
+    # About three stalls in ten hold a car, each inside the lot behind its wheel stop, most of them nose-in.
+    cars = [f for f in by_level["invented"] if f["type"] == "car"]
+    stops = [f for f in by_level["invented"] if f["type"] == "wheel_stop"]
+    assert 0.15 * len(stops) <= len(cars) <= 0.6 * len(stops)
+    for car in cars:
+        assert max(abs(car["point"][0]) - 30 + 2.3, abs(car["point"][1]) - 20 + 2.3) <= 0.01
+    edge = [c for c in cars if max(abs(c["point"][0]) - 30, abs(c["point"][1]) - 20) > -5.5]
+    assert edge and len(edge) < len(cars)
+    for car in edge:
+        near = min(stops, key=lambda s: math.dist(s["point"], car["point"]))
+        assert math.dist(near["point"], car["point"]) == pytest.approx(1.85, abs=0.01)
+    assert all(c["colour"].startswith("car_") for c in cars)
 
     path = tmp_path / "inventory.json"
     path.write_text(json.dumps(inventory([lot, *by_level["invented"]])))
@@ -844,3 +864,11 @@ def test_a_thin_shadow_down_sun_places_a_pole_at_its_base_with_the_height_it_imp
     assert pole["point"] == pytest.approx([-5, 3], abs=0.4)
     assert pole["height_m"] == pytest.approx(7 * math.tan(math.radians(40)), rel=0.08)
     assert "40.0 degrees" in pole["evidence"]
+
+
+def test_a_lot_pinched_in_two_still_gets_rows_in_both_halves():
+    # Two wide yards joined by a neck too narrow for a row.
+    ring = [[0, 0], [60, 0], [60, 20], [70, 20], [70, 0], [130, 0], [130, 50], [70, 50], [70, 30], [60, 30], [60, 50], [0, 50]]
+    rule = lot_dressing([feature("parking_area", ring=ring)], [], None, Tile(0, 0, 1, 512), origins=("evidence", "rule"))
+    rows = [f for f in rule if f["type"] == "line" and math.dist(*f["points"]) == pytest.approx(11.0)]
+    assert {f["points"][0][0] < 60 for f in rows} == {True, False}

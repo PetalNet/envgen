@@ -52,6 +52,14 @@ MAJORITY_CELLS = 3
 GREENS_UP = 0.5
 # Only unvegetated ground at least this wide is judged by it: wider than a road with its shoulders. Hand-set.
 SOIL_MIN_WIDTH_M = 14.0
+# Ground that never greens up (its peak stays under the first number) and whose measured reflectance is this much
+# redder than it is blue, as a share of its brightness, is bare earth: a ball field's clay, a dirt yard. Concrete
+# and asphalt in the same scenes measure 0.02 to 0.10. A prior from few sites.
+NEVER_GREEN = 0.25
+# Ground that greens up and is this green in the measured reflectance of the target date is in leaf then: grass,
+# whatever the photo's date made of it. Below it the field is bare on that date: soil.
+GREEN_NOW = 0.4
+EARTH_RED = 0.12
 
 # What is assumed where the data cannot say, listed in the manifest as priors.
 PRIOR_SINGLE_CLASS = GRASS
@@ -244,7 +252,8 @@ def classify(
     return labels, names, fit
 
 
-def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell_m: float) -> tuple[np.ndarray, list[str], dict]:
+def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell_m: float,
+                    redness: np.ndarray | None = None, now: np.ndarray | None = None) -> tuple[np.ndarray, list[str], dict]:
     """Move open unvegetated ground that greens up in the growing season from paved to soil.
 
     `peak` is the highest vegetation index each cell reached over the season, on the labels' grid. A photo taken
@@ -252,6 +261,11 @@ def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell
     part them; but pavement never turns green, and a field does. Only green ground wider than a road is moved: the
     measurement's cells are ten metres across, so a lane or a path between lawns reads as green as its verges, and
     so does the rim of a car park.
+
+    `redness`, when given, is (R - B) / (R + G + B) of the measured reflectance on the same grid: ground that stays
+    bare all season and is that red is earth too, and moves with the fields. `now` is the vegetation index of
+    the target date: where ground that greens up is green on that date it is grass, not soil, because a pale mown
+    pitch in the photo is turf and not a bare field.
     """
     record = {"index": "highest (NIR - R) / (NIR + R) of the growing season", "threshold": GREENS_UP,
               "judged_wider_than_m": SOIL_MIN_WIDTH_M}
@@ -260,6 +274,9 @@ def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell
     paved = labels == names.index(PAVED)
     radius = SOIL_MIN_WIDTH_M / 2 / cell_m
     green = np.nan_to_num(peak, nan=-1.0) >= GREENS_UP
+    if redness is not None:
+        record |= {"bare_earth": {"index": RED_INDEX, "threshold": EARTH_RED, "peak_under": NEVER_GREEN}}
+        green |= (np.nan_to_num(peak, nan=1.0) < NEVER_GREEN) & (np.nan_to_num(redness, nan=0.0) >= EARTH_RED)
 
     def opened(mask: np.ndarray) -> np.ndarray:
         """What is left of `mask` is at least the width everywhere. The tile's edge is not an edge of the ground."""
@@ -274,10 +291,17 @@ def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell
         grows = (ndimage.distance_transform_edt(~grows) <= radius * 0.5 + 1) & paved & green
     if grows.sum() * cell_m**2 < GROUP_MIN_M2:
         return labels, names, record | {"moved_fraction": 0.0, "reason": "no open ground that greens up"}
-    names = names if SOIL in names else [*names, SOIL]
     labels = labels.copy()
-    labels[grows] = names.index(SOIL)
-    return labels, names, record | {"moved_fraction": float(grows.mean())}
+    in_leaf = np.zeros_like(grows)
+    if now is not None and GRASS in names:
+        in_leaf = grows & (np.nan_to_num(now, nan=0.0) >= GREEN_NOW) & (np.nan_to_num(peak, nan=0.0) >= GREENS_UP)
+        labels[in_leaf] = names.index(GRASS)
+        record |= {"in_leaf_on_the_date": {"threshold": GREEN_NOW, "to_grass_fraction": float(in_leaf.mean())}}
+    bare = grows & ~in_leaf
+    if bare.any():
+        names = names if SOIL in names else [*names, SOIL]
+        labels[bare] = names.index(SOIL)
+    return labels, names, record | {"moved_fraction": float(bare.mean())}
 
 
 def crown_ground(labels: np.ndarray, shown: np.ndarray, cell_m: float) -> tuple[np.ndarray, int]:
@@ -323,6 +347,34 @@ def apply_splits(rgb: np.ndarray, nir: np.ndarray | None, splits: list[dict]) ->
     if len(splits) > 1 and splits[1]["split"]:
         labels[(labels == 1) & (red >= splits[1]["threshold"])] = 2
     return labels
+
+
+# A patch of one class smaller than this, alone inside another, is taken for what surrounds it. A look, not a
+# measurement: a pad this small exists, but far more often it is where a tree, a car or a shadow was taken out of
+# the photo, and a blot of paving in a lawn is the worse mistake.
+ISLAND_MAX_M2 = 80.0
+
+
+def without_islands(labels: np.ndarray, cell_m: float) -> tuple[np.ndarray, float]:
+    """The labels with every small patch that does not reach the tile's edge given to the class around it."""
+    result = labels.copy()
+    limit = ISLAND_MAX_M2 / cell_m**2
+    for index in np.unique(labels):
+        patches, count = ndimage.label(labels == index)
+        if not count:
+            continue
+        sizes = np.bincount(patches.ravel(), minlength=count + 1)
+        edge = np.unique(np.concatenate([patches[0], patches[-1], patches[:, 0], patches[:, -1]]))
+        small = sizes < limit
+        small[0] = False
+        small[edge] = False
+        if not small.any():
+            continue
+        island = small[patches]
+        # Each cell takes the class of the nearest cell that is not in a small patch of this class.
+        near = ndimage.distance_transform_edt(island, return_distances=False, return_indices=True)
+        result[island] = labels[tuple(near)][island]
+    return result, float((result != labels).mean())
 
 
 def weights(labels: np.ndarray, count: int, cell_m: float) -> list[np.ndarray]:
