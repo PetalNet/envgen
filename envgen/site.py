@@ -47,6 +47,9 @@ class Source:
     # Survey intake declarations shared by the terrain and surface elevation bands.
     height_unit: str | None = None
     vertical_datum: str | None = None
+    # Beside a reflectance raster: one band, the highest vegetation index each cell reached in the growing season.
+    # Ground that greens up in summer is soil that grows something, however bare the photo shows it.
+    greenness: str | None = None
 
     def band(self, name: str) -> int | None:
         return dict(self.bands or ()).get(name)
@@ -60,6 +63,8 @@ class Source:
         allowed_fields = Source.__dataclass_fields__.keys() - {"location"} | {"path", "endpoint", "url"}
         if name != "survey":
             allowed_fields -= {"height_unit", "vertical_datum"}
+        if name != "reflectance":
+            allowed_fields -= {"greenness"}
         unknown = raw.keys() - allowed_fields
         if unknown:
             raise SiteError(f"sources.{name}: unknown fields: {', '.join(sorted(unknown))}")
@@ -134,6 +139,7 @@ class Source:
             bool(raw.get("internal_only", False)),
             raw.get("height_unit"),
             raw.get("vertical_datum"),
+            greenness=str((base / raw["greenness"]).resolve()) if name == "reflectance" and raw.get("greenness") else None,
         )
 
 

@@ -16,7 +16,7 @@ The following are presentation priors, not measurements of the site:
 | Aerial perspective scale                       | 1                                     | Physical distance rather than an artistic multiplier                                             |
 | Cloud base / depth / trace distance            | 1.8 / 2 / 30 km                       | Fair-weather low cloud layer; weather is unknown                                                 |
 | Cloud material                                 | Engine `m_SimpleVolumetricCloud_Inst` | Ships with Unreal; no separately licensed content                                                |
-| Cloud coverage / density                       | 0.25 / 0.3                            | Broken fair-weather cloud, rather than the engine material's dense default                       |
+| Cloud coverage / density                       | -0.15 / 0.3                           | Scattered fair-weather cumulus, about a third of the sky; 0.25 was nearly overcast               |
 | Cloud view / reflection samples                | 0.5 / 0.25 scale                      | Outdoor 3080 budget                                                                              |
 | Cloud shadow view / reflection samples         | 0.5 / 0.25 scale                      | Outdoor 3080 budget                                                                              |
 | Cloud shadow extent / map resolution / samples | 8 km / 0.5 / 0.5                      | Cover the site and surround with a bounded shadow map                                            |

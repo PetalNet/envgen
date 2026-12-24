@@ -46,6 +46,13 @@ CROWN_RING_M = 3.0
 # The class of a cell is the majority within this many cells around it (3 by 3).
 MAJORITY_CELLS = 3
 
+# Ground whose vegetation index passes this at some point in the growing season grows something. Hand-set: a crop
+# or a meadow at its greenest reads 0.6 to 0.9 in (NIR - R) / (NIR + R) from Sentinel-2, pavement and roofs under
+# 0.15, and a ten metre cell half lawn and half asphalt about 0.45.
+GREENS_UP = 0.5
+# Only unvegetated ground at least this wide is judged by it: wider than a road with its shoulders. Hand-set.
+SOIL_MIN_WIDTH_M = 14.0
+
 # What is assumed where the data cannot say, listed in the manifest as priors.
 PRIOR_SINGLE_CLASS = GRASS
 # A tile of one class whose median vegetation index is below this is bare ground. Hand-set: sparse desert scrub
@@ -235,6 +242,42 @@ def classify(
     if nir is not None:
         fit["crown_cells_moved"] = moved
     return labels, names, fit
+
+
+def soil_that_grows(labels: np.ndarray, names: list[str], peak: np.ndarray, cell_m: float) -> tuple[np.ndarray, list[str], dict]:
+    """Move open unvegetated ground that greens up in the growing season from paved to soil.
+
+    `peak` is the highest vegetation index each cell reached over the season, on the labels' grid. A photo taken
+    after harvest or before the crop is up shows a field as pale and bare as a car park, and colour alone cannot
+    part them; but pavement never turns green, and a field does. Only green ground wider than a road is moved: the
+    measurement's cells are ten metres across, so a lane or a path between lawns reads as green as its verges, and
+    so does the rim of a car park.
+    """
+    record = {"index": "highest (NIR - R) / (NIR + R) of the growing season", "threshold": GREENS_UP,
+              "judged_wider_than_m": SOIL_MIN_WIDTH_M}
+    if PAVED not in names:
+        return labels, names, record | {"moved_fraction": 0.0, "reason": "no paved ground"}
+    paved = labels == names.index(PAVED)
+    radius = SOIL_MIN_WIDTH_M / 2 / cell_m
+    green = np.nan_to_num(peak, nan=-1.0) >= GREENS_UP
+
+    def opened(mask: np.ndarray) -> np.ndarray:
+        """What is left of `mask` is at least the width everywhere. The tile's edge is not an edge of the ground."""
+        core = ndimage.distance_transform_edt(np.pad(mask, 1, constant_values=True))[1:-1, 1:-1] > radius
+        return (ndimage.distance_transform_edt(~core) <= radius) & mask if core.any() else np.zeros_like(mask)
+
+    # Wide green unvegetated ground. A car park's rim reads half green from the lawn beside it, but as a strip
+    # narrower than the measurement's cell, which the opening drops like a lane.
+    grows = opened(paved & green)
+    if grows.any():
+        # The disc rounded the field's corners off; they are field too.
+        grows = (ndimage.distance_transform_edt(~grows) <= radius * 0.5 + 1) & paved & green
+    if grows.sum() * cell_m**2 < GROUP_MIN_M2:
+        return labels, names, record | {"moved_fraction": 0.0, "reason": "no open ground that greens up"}
+    names = names if SOIL in names else [*names, SOIL]
+    labels = labels.copy()
+    labels[grows] = names.index(SOIL)
+    return labels, names, record | {"moved_fraction": float(grows.mean())}
 
 
 def crown_ground(labels: np.ndarray, shown: np.ndarray, cell_m: float) -> tuple[np.ndarray, int]:

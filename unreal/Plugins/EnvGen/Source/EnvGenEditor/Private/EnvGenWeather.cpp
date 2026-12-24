@@ -150,8 +150,8 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
 				|| Name == TEXT("M_Context") || Name == TEXT("M_Horizon");
 			// Dormant: what is green turns to straw, in patches, a little of the green holding on. Wet: a porous
 			// surface darkens and its water film is smooth, and where the surface is level water stands in pools a
-			// metre or three across that spread as it gets wetter. Snow: lies on what faces up, in drifts a few
-			// metres across that close as it deepens.
+			// metre or three across that spread as it gets wetter. Snow: lies on what faces up, thin snow in drifts
+			// a few metres across with ragged edges; from about two thirds deep it covers everything.
 			Weather->Code = FString(TEXT(R"(#define H(q) frac(sin(dot(q,float2(269.5,183.3)))*43758.5453)
 #define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
 float n; VN(Here.xy/420.0,n);
@@ -165,14 +165,16 @@ float rough=Rough*lerp(1.0,0.42,Wet);
 float a,b; VN(Here.xy/310.0,a); VN(Here.xy/83.0,b);
 float lie=a*0.72+b*0.28;
 float level=saturate((N.z-0.9925)*300.0);
-float cut=lerp(1.02,0.60,Wet);
+float cut=lerp(1.02,0.71,Wet);
 float pool=POOLS*level*(1-green)*smoothstep(cut,cut+0.035,lie)*step(0.02,Wet);
-colour=lerp(colour,colour*0.6,pool);
+colour=lerp(colour,colour*0.72,pool);
 rough=lerp(rough,0.03,pool);
+float d1,d2; VN(Here.xy/130.0,d1); VN(Here.xy/37.0,d2);
+float drift=n*0.55+d1*0.30+d2*0.15;
+float up=saturate(N.z*2.2-0.7);
+float cover=up*smoothstep(drift-0.05,drift+0.05,Snow*1.35-0.02);
 #undef VN
 #undef H
-float up=saturate(N.z*2.2-0.7);
-float cover=up*smoothstep(n*0.6,n*0.6+0.4,Snow-0.001);
 WeatherRough=lerp(rough,0.78,cover);
 return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bLiving ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("POOLS"), bBlade ? TEXT("0.0") : TEXT("1.0"));
 			Weather->RebuildOutputs();
@@ -193,13 +195,13 @@ UMaterialInterface* EnvGenSeasonalLeaf(UMaterialInterface* Leaf)
 		return Leaf;
 	}
 	const FString Folder = TEXT("/Game/EnvGen/Shared/Trees/");
-	const FString InstanceName = TEXT("MI_Year_") + Instance->GetName();
+	const FString InstanceName = TEXT("MI_Year2_") + Instance->GetName();
 	if (UMaterialInterface* Existing = LoadObject<UMaterialInterface>(nullptr, *(Folder + InstanceName + TEXT(".") + InstanceName), nullptr, LOAD_NoWarn | LOAD_Quiet))
 	{
 		return Existing;
 	}
 	TArray<UPackage*> Created;
-	const FString MasterName = TEXT("M_Year_") + Master->GetName();
+	const FString MasterName = TEXT("M_Year2_") + Master->GetName();
 	UMaterial* Seasonal = LoadObject<UMaterial>(nullptr, *(Folder + MasterName + TEXT(".") + MasterName), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!Seasonal)
 	{
@@ -240,7 +242,9 @@ UMaterialInterface* EnvGenSeasonalLeaf(UMaterialInterface* Leaf)
 		Kept.OutputName = TEXT("Kept");
 		Kept.OutputType = CMOT_Float1;
 		// Each tree turns at its own time and to its own colour; each spray of leaves falls at its own time.
-		// A crown is never quite empty or quite uniform on the way.
+		// A crown is never quite empty or quite uniform on the way. A fallen leaf is cut out, but far off the
+		// engine draws a crown as blocks that cannot be cut: there it takes the colour of twigs, the grey-brown
+		// haze a bare crown is at that distance.
 		Year->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float3(127.1,311.7,74.7)))*43758.5453)
 float tree=H(float3(floor(Here.xy/700.0),3.0));
 float spray=H(floor(Here/28.0));
@@ -250,6 +254,7 @@ float3 warm=tree<0.4?float3(0.62,0.40,0.05):(tree<0.75?float3(0.56,0.21,0.04):fl
 warm=lerp(warm,float3(0.30,0.19,0.09),saturate(turn*1.6-1.0+spray*0.4));
 float3 colour=lerp(Colour.rgb,warm*(0.35+luma*4.0),turn);
 float keep=step(spray*0.8+tree*0.2,Leaf*1.02-0.01);
+colour=lerp(float3(0.115,0.095,0.075)*(0.7+luma*3.0),colour,keep);
 #undef H
 Kept=saturate(Mask)*keep;
 return colour;)");
@@ -290,13 +295,13 @@ namespace
 
 	UMaterial* PrecipitationMaterial(TArray<UPackage*>& Created)
 	{
-		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation2");
-		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation2")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation3");
+		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation3")), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			return Existing;
 		}
 		UPackage* Package = CreatePackage(Path);
-		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation2"), RF_Public | RF_Standalone);
+		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation3"), RF_Public | RF_Standalone);
 		Material->BlendMode = BLEND_Translucent;
 		Material->TwoSided = true;
 		Material->TranslucencyLightingMode = TLM_VolumetricNonDirectional;
@@ -356,7 +361,7 @@ float3 centre=Cam+rel*Box;
 float3 toCam=normalize(Cam-centre);
 float3 along=snow>0.5?float3(0,0,1):normalize(vel);
 float3 across=normalize(cross(along,toCam)+1e-5);
-float2 size=snow>0.5?float2(2.0,2.0)*(0.6+0.8*rnd):float2(0.7,42.0);
+float2 size=snow>0.5?float2(1.3,1.3)*(0.6+0.8*rnd):float2(0.7,42.0);
 float3 at=centre+(across*(Corner.x-0.5)*size.x+along*(Corner.y-0.5)*size.y)*alive;
 return at-Here;)")));
 		UMaterialExpressionCustom* Colour = Custom(800, CMOT_Float3, {{TEXT("SeedB"), SeedB}},
@@ -368,7 +373,7 @@ float2 c=abs(Corner-0.5)*2.0;
 float shape=snow>0.5?saturate(1.0-dot(c,c)):saturate(1.0-c.x)*saturate(1.0-c.y*c.y);
 float3 away=abs(Pixel-Cam)/(Box*0.5);
 float edge=1.0-smoothstep(0.7,1.0,max(away.x,max(away.y,away.z)));
-float nearby=smoothstep(20.0,80.0,distance(Pixel,Cam));
+float nearby=smoothstep(snow>0.5?60.0:20.0,snow>0.5?350.0:80.0,distance(Pixel,Cam));
 return shape*edge*nearby*(snow>0.5?0.95:0.5);)")));
 		UMaterialEditorOnlyData* Data = Material->GetEditorOnlyData();
 		Data->BaseColor.Connect(0, Colour);
@@ -385,8 +390,8 @@ return shape*edge*nearby*(snow>0.5?0.95:0.5);)")));
 
 	UStaticMesh* PrecipitationMesh(UMaterial* Material, TArray<UPackage*>& Created)
 	{
-		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation22");
-		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation22")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation32");
+		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation32")), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			return Existing;
 		}
@@ -423,7 +428,7 @@ return shape*edge*nearby*(snow>0.5?0.95:0.5);)")));
 			Description.CreatePolygon(Group, {Corners[0], Corners[3], Corners[2]});
 		}
 		UPackage* Package = CreatePackage(Path);
-		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation22"), RF_Public | RF_Standalone);
+		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation32"), RF_Public | RF_Standalone);
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(Material, TEXT("Precipitation")));
 		Mesh->GetNaniteSettings().bEnabled = false;
 		Mesh->SetNumSourceModels(1);

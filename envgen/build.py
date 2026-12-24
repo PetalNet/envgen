@@ -673,6 +673,7 @@ def build_surface(
     reflectance: Path | None,
     roofs: np.ndarray | None = None,
     ortho: dict | None = None,
+    greenness: Path | None = None,
 ) -> dict:
     """Classify the ground and write one 8-bit weightmap per class, on the Landscape's vertices."""
     tile = site.tile
@@ -686,6 +687,9 @@ def build_surface(
     rgb = rgb[:3]
     shown = open_ground(out, covering, tile.vertices) > 0
     labels, names, fit = surface.classify(rgb, shown, tile.quad_m, nir)
+    if greenness:
+        peak = _warp(greenness, site.crs, tile.west, tile.north, tile.quad_m, tile.vertices, Resampling.bilinear, [1])[0]
+        labels, names, fit["seasonal_soil"] = surface.soil_that_grows(labels, names, peak, tile.quad_m)
     mask_files = []
     if site.mask_imagery:
         mask_reference = np.array([imagery_sources.NAMES.index(name) for name in names], dtype=np.uint8)[labels]
@@ -1633,6 +1637,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
     sources = acquire(site, cache)
     dem, imagery = Path(sources["elevation"]["path"]), Path(sources["imagery"]["path"])
     reflectance = Path(sources["reflectance"]["path"]) if site.reflectance else None
+    greenness = Path(site.reflectance.greenness) if site.reflectance and site.reflectance.greenness else None
+    if greenness and not greenness.is_file():
+        greenness = None
     bands = [site.imagery.bands, site.reflectance.bands if site.reflectance else None]
     grid = [tile.west, tile.south, tile.quad_m, tile.quads]
 
@@ -1784,6 +1791,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
              site.mask_imagery.license_conflict, imagery_sources.VERSION,
              sources.get("survey_orthophoto")] if site.mask_imagery else None,
             [sources["reflectance"]["sha256"], site.reflectance.date] if reflectance else None,
+            [sha256_file(greenness), surface.GREENS_UP, surface.SOIL_MIN_WIDTH_M] if greenness else None,
             (surface.BARE_NIR_INDEX, surface.BARE_GREEN_INDEX),
             surface.PURE_SHARE,
             surface.PURE_SUNLIT,
@@ -1805,7 +1813,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             buildings_key,
             ortho_hashes,
         ),
-        lambda: build_surface(site, imagery, out, covering, reflectance, roofs, ortho),
+        lambda: build_surface(site, imagery, out, covering, reflectance, roofs, ortho, greenness),
     )
     classes = stages["surface"]
     stages["vehicles"] = _cached(

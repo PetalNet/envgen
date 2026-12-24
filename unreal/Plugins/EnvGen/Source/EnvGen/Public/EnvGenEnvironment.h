@@ -140,6 +140,8 @@ private:
 
 	/** Listens on this machine only for conditions sent as text, when the game is started with -EnvGenControl=PORT. */
 	class FSocket* ControlSocket = nullptr;
+	/** The project's own r.Nanite.MaxPixelsPerEdge, put back when play ends; 0 until it has been read. */
+	float NaniteDetail = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> CloudMaterial;

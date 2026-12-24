@@ -84,8 +84,8 @@ SPAWN_LEVEL_M = 0.25
 
 def spawn_point(manifest: dict, build: Path) -> dict | None:
     """Where a vehicle can be set down: the open, level spot nearest the middle of the map. Metres north and east
-    of the origin, and the ground's height above it there. None when the build has no usable heightmap or no such
-    spot within reach of the middle."""
+    of the origin, and the ground's height above it there. None when the build has no usable heightmap or nothing
+    within reach of the middle is clear of trees and buildings."""
     from PIL import Image
 
     landscape = manifest.get("landscape", {})
@@ -117,7 +117,16 @@ def spawn_point(manifest: dict, build: Path) -> dict | None:
             around = up[max(row - 6, 0):row + 7, max(column - 6, 0):column + 7]
             if around.size and np.ptp(around) <= level_m:
                 return {"north_m": round(north, 2), "east_m": round(east, 2), "up_m": round(float(up[row, column]), 2)}
-    return None
+    # Steep everywhere: the gentlest open spot, nearer the middle when two are alike.
+    best = None
+    for east, north in _open_ground(reach, 5.0, trees, footprints, 4.0).tolist():
+        row, column = round((east - west) / quad), round((north - south) / quad)
+        around = up[max(row - 6, 0):row + 7, max(column - 6, 0):column + 7]
+        if around.size and 0 <= row < up.shape[0] and 0 <= column < up.shape[1]:
+            score = (round(float(np.ptp(around)), 1), math.hypot(east, north))
+            if best is None or score < best[0]:
+                best = (score, {"north_m": round(north, 2), "east_m": round(east, 2), "up_m": round(float(up[row, column]), 2)})
+    return best[1] if best else None
 
 
 def plan(manifest: dict, build: Path) -> list[dict]:

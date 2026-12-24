@@ -170,7 +170,8 @@ def run(
     else:
         if lat is None or lon is None:
             raise PipelineError("give --lat and --lon, or a site.json")
-        key = {"lat": lat, "lon": lon, "size_m": size_m, "target_date": target_date, "seed": seed, "layers": sorted(layers)}
+        key = {"lat": lat, "lon": lon, "size_m": size_m, "target_date": target_date, "seed": seed, "layers": sorted(layers),
+               "resolver": resolving.VERSION}
         if not job.done("resolve", key):
             say(f"[resolve] finding sources for {name}")
             resolving.resolve(lat, lon, size_m, name, job.site_json.parent, target_date=target_date, seed=seed,
@@ -288,14 +289,14 @@ def run_world(
         site_dir, build_dir = tile_dir / "site", tile_dir / "build"
         started = time.time()
         try:
-            if not (record.get("resolved") and (site_dir / "site.json").is_file()):
+            if not (record.get("resolved") == resolving.VERSION and (site_dir / "site.json").is_file()):
                 say(f"[tile {number}/{len(order)} {tile['id']}] finding sources")
                 tile_lon, tile_lat = to_ll.transform(tile["east_m"], tile["north_m"])
                 resolving.resolve(tile_lat, tile_lon, plan["tile_m"], f"{name}-{tile['id']}", site_dir,
                                   target_date=target_date, seed=seed, cache=cache, layers=layers,
                                   log=lambda line: None, frame=(plan["crs"], tile["east_m"], tile["north_m"]),
                                   surround=False)
-                record["resolved"] = True
+                record["resolved"] = resolving.VERSION
                 save()
             if until != "resolve":
                 say(f"[tile {number}/{len(order)} {tile['id']}] rasters and plan")
