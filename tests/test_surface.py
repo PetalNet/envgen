@@ -402,3 +402,14 @@ def test_ground_that_never_greens_and_measures_red_is_earth_and_grey_ground_stay
     soil = moved == names.index("soil")
     assert soil[25:55, 25:55].all() and not soil[90:96].any() and not soil[70:85, 70:85].any()
     assert record["bare_earth"]["threshold"] == surface.EARTH_RED
+
+
+def test_ground_that_greens_up_and_is_green_on_the_date_is_grass_and_a_field_bare_on_the_date_is_soil():
+    labels = np.ones((120, 120), dtype=np.uint8)
+    peak = np.full(labels.shape, 0.8, dtype=np.float32)
+    now = np.full(labels.shape, 0.15, dtype=np.float32)
+    now[:, 60:] = 0.7  # the east half is a mown pitch, green on the date
+    moved, names, record = surface.soil_that_grows(labels, ["grass", "paved"], peak, 1.0, now=now)
+    assert (moved[:, :55] == names.index("soil")).all() and (moved[:, 65:] == names.index("grass")).all()
+    assert record["in_leaf_on_the_date"]["to_grass_fraction"] == pytest.approx(0.5, abs=0.02)
+    assert record["moved_fraction"] == pytest.approx(0.5, abs=0.02)

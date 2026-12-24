@@ -692,13 +692,16 @@ def build_surface(
     fit["priors"].append(f"prior: a patch under {surface.ISLAND_MAX_M2:g} m2 alone inside another class is that class")
     if greenness:
         peak = _warp(greenness, site.crs, tile.west, tile.north, tile.quad_m, tile.vertices, Resampling.bilinear, [1])[0]
-        redness = None
+        redness = now = None
         if reflectance:
-            with rasterio.open(reflectance) as file:
-                order = [site.reflectance.band(name) for name in ("red", "green", "blue")]
+            order = [site.reflectance.band(name) for name in ("red", "green", "blue")]
             red, green, blue = _warp(reflectance, site.crs, tile.west, tile.north, tile.quad_m, tile.vertices, Resampling.bilinear, order)
             redness = (red - blue) / np.maximum(red + green + blue, 1e-4)
-        labels, names, fit["seasonal_soil"] = surface.soil_that_grows(labels, names, peak, tile.quad_m, redness)
+            if site.reflectance.band("nir"):
+                near = _warp(reflectance, site.crs, tile.west, tile.north, tile.quad_m, tile.vertices, Resampling.bilinear,
+                             [site.reflectance.band("nir")])[0]
+                now = (near - red) / np.maximum(near + red, 1e-4)
+        labels, names, fit["seasonal_soil"] = surface.soil_that_grows(labels, names, peak, tile.quad_m, redness, now)
     mask_files = []
     if site.mask_imagery:
         mask_reference = np.array([imagery_sources.NAMES.index(name) for name in names], dtype=np.uint8)[labels]
@@ -1801,7 +1804,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
              sources.get("survey_orthophoto")] if site.mask_imagery else None,
             [sources["reflectance"]["sha256"], site.reflectance.date] if reflectance else None,
             [sha256_file(greenness), surface.GREENS_UP, surface.SOIL_MIN_WIDTH_M] if greenness else None,
-            [surface.ISLAND_MAX_M2, surface.NEVER_GREEN, surface.EARTH_RED],
+            [surface.ISLAND_MAX_M2, surface.NEVER_GREEN, surface.EARTH_RED, surface.GREEN_NOW],
             (surface.BARE_NIR_INDEX, surface.BARE_GREEN_INDEX),
             surface.PURE_SHARE,
             surface.PURE_SUNLIT,

@@ -117,6 +117,7 @@ namespace
 	// so a wider cut leaves a band of bare grass-coloured ground between the last blade and the paving.
 	constexpr float EdgeSharpness = 0.04f;
 	constexpr float ReliefInfluence = 0.08f;
+	constexpr float EdgeUnderBlades = 0.09f;
 	// How far a traced surface point may sit from the height the manifest says it should have.
 	constexpr double SurfaceToleranceCm = 5.0;
 	// The engine merges Landscape edit layers over several frames after an import.
@@ -2699,8 +2700,11 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 				Centred->ConstB = -ReliefInfluence / 2;
 				UMaterialExpressionSmoothStep* Cut = Node<UMaterialExpressionSmoothStep>(Material, X + 100, Y);
 				Cut->Value.Connect(0, Centred);
-				Cut->ConstMin = 0.5f - Width;
-				Cut->ConstMax = 0.5f + Width;
+				// Grass gives way a little before its blades do, so the last blades overhang the paving instead of
+				// standing behind a rim of bare grass-coloured ground.
+				const float Centre = Layer.Name == GrassLayer ? 0.5f + EdgeUnderBlades : 0.5f - EdgeUnderBlades;
+				Cut->ConstMin = Centre - Width;
+				Cut->ConstMax = Centre + Width;
 				return Cut;
 			};
 			UMaterialExpression* Cut = Sharpen(SurfaceWeight, EdgeSharpness, 100);
