@@ -161,9 +161,12 @@ float3 base=Albedo.rgb;
 float luma=dot(base,float3(0.3,0.6,0.1));
 float tuft; VN(Here.xy/160.0,tuft);
 // Growing: the lawn's colours were measured late in the year; in the growing season the same grass is a
-// deeper, fuller green, unevenly, and the straw in it stays straw.
-base=lerp(base,luma*float3(0.62,1.22,0.30),LIVING*green*saturate(Lush*(0.45+0.3*tuft)));
-base=lerp(base,luma*float3(1.50,1.20,0.66),LIVING*green*saturate(Dormant*(0.75+0.5*tuft)));
+// deeper, fuller green, unevenly, and most of the straw in it is hidden by new growth.
+// Straw is yellow where soil is brown and clay is red, so it can be told from both: part of it is grown over.
+float straw=saturate((Albedo.g-Albedo.b)/max(Albedo.g,1e-3)*2.5-0.6)*saturate((1.32-Albedo.r/max(Albedo.g,1e-3))*8.0);
+float growing=max(green,0.75*straw);
+base=lerp(base,luma*float3(0.78,1.28,0.36),LIVING*growing*saturate(Lush*(0.55+0.3*tuft)));
+base=lerp(base,luma*float3(1.30,1.17,0.80),LIVING*max(green,straw)*saturate(Dormant*(0.75+0.5*tuft)));
 float3 colour=base*lerp(1.0,0.62,Wet);
 float rough=Rough*lerp(1.0,0.42,Wet);
 float a,b; VN(Here.xy/310.0,a); VN(Here.xy/83.0,b);

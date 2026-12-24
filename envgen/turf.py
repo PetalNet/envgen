@@ -20,7 +20,7 @@ from scipy import ndimage
 GROWTH_SETTINGS = {
     "kind": "prior",
     "placement": "majority grass with clearance for the tuft footprint and filtered placement",
-    "placement_clearance_m": 0.5,
+    "placement_clearance_m": 0.14,
     "patch_m": 1.2,
     "fringe_m": 2.0,
     "density_range": [1.0, 1.0],
@@ -211,7 +211,7 @@ def growth(
             "prior: local hollows favour growth; relief is terrain minus its 6 m low-pass",
             "prior: continuous short sward at the original density; photo surface weights alone reduce coverage",
             "prior: 1.2 m correlated height noise; height 0.85 to 1.5 times the mowing range",
-            "prior: 0.5 m tuft footprint clearance plus half a growth-texel diagonal; interior density stays full",
+            "prior: 0.14 m tuft footprint clearance plus half a growth-texel diagonal; interior density stays full",
         ],
     }
 
