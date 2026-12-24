@@ -557,7 +557,7 @@ def _prop(f, meshes, priors):
             glass_back, roof_back, roof_front, glass_front = -2.2, -2.0, 0.38, 1.02
         else:
             roofline = ((-2.3, 0.78), (-2.2, 0.95), (-1.7, 1.04), (-0.95, 1.40), (-0.35, 1.45), (0.25, 1.42),
-                        (1.0, 0.98), (1.6, 0.90), (2.18, 0.76), (2.3, 0.62))
+                        (1.0, 0.98), (1.6, 0.91), (2.18, 0.80), (2.3, 0.66))
             glass_back, roof_back, roof_front, glass_front = -1.66, -0.97, 0.25, 0.97
         top_at = PchipInterpolator(*zip(*roofline))
         pillars = ((-0.26, -0.16),) + (((-1.22, -1.12),) if tall else ())
@@ -575,7 +575,7 @@ def _prop(f, meshes, priors):
             shoulder = min(belt, top - 0.07)
             cabin = min(max((top - shoulder) / 0.35, 0.0), 1.0)
             rail = w * (0.86 + (0.74 - 0.86) * cabin)
-            lamp_low, lamp_high = 0.60 + up, 0.76 + up
+            lamp_low, lamp_high = 0.54 + up, 0.68 + up
             side = sorted({low + 0.2, min(lamp_low, shoulder - 0.08), min(lamp_high, shoulder - 0.04)})
             return ([(0.78 * w, low), (0.95 * w, low + 0.06)] + [(w, z) for z in side]
                     + [(0.985 * w, shoulder - 0.02), (0.95 * w, shoulder + 0.02),
@@ -598,11 +598,11 @@ def _prop(f, meshes, priors):
                 return "car_glass" if glazed and float(top_at(x)) - (0.96 + up) > 0.2 else paint
             if band in glass_bands or mirrored == side_band + 2:
                 return "car_glass" if roof_front < x < glass_front or glass_back < x < roof_back else paint
-            if x > 1.85 and 0.60 + up <= z <= 0.76 + up:
+            if x > 1.85 and 0.54 + up <= z <= 0.68 + up:
                 return "car_light" if y > 0.4 else "car_trim" if x > 2.16 else paint
-            if x < -1.95 and 0.60 + up <= z <= 0.76 + up and y > 0.3:
+            if x < -1.95 and 0.54 + up <= z <= 0.68 + up and y > 0.3:
                 return "car_tail"
-            if z < 0.42 + (0.1 if tall else 0.0):
+            if mirrored <= 1:
                 return "car_trim"
             return paint
 
@@ -658,7 +658,7 @@ def _prop(f, meshes, priors):
             for side in (-1, 1):
                 y = side * half_width * (1 - abs(x / half_length) ** 4.5) ** (1 / 4.5)
                 # The arch is the dark gap round the tyre; the rim sits a finger's depth inside the tyre wall.
-                wheel("rubber", x, y + side * 0.002, y - side * 0.3, 0.385 + up * 0.25)
+                wheel("rubber", x, y + side * 0.002, y - side * 0.3, 0.375 + up * 0.25)
                 wheel("rubber", x, y + side * 0.010, y - side * 0.23, 0.335 + up * 0.25)
                 wheel("car_wheel", x, y + side * 0.014, y - side * 0.05, 0.2 + up * 0.15)
                 wheel("rubber", x, y + side * 0.017, y - side * 0.05, 0.05)
@@ -863,7 +863,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 7
+DRESSING_VERSION = 8
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1141,7 +1141,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 5
+HOME_DRESSING_VERSION = 6
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0
