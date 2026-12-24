@@ -563,7 +563,7 @@ def _prop(f, meshes, priors):
         pillars = ((-0.26, -0.16),) + (((-1.22, -1.12),) if tall else ())
         # Stations crowd toward the ends, where the plan turns in, and fall exactly on every edge of glass and lamp.
         xs = {round(half_length * math.sin(a), 4) for a in np.linspace(-math.pi / 2 + 0.02, math.pi / 2 - 0.02, 45)}
-        xs |= {glass_back, roof_back, roof_front, glass_front, -1.95, 1.85, 2.16} | {x for pair in pillars for x in pair}
+        xs |= {glass_back, roof_back, roof_front, glass_front, -1.95, 1.85, 2.24, -2.24} | {x for pair in pillars for x in pair}
         xs = sorted(xs)
 
         def section(x):
@@ -599,8 +599,8 @@ def _prop(f, meshes, priors):
             if band in glass_bands or mirrored == side_band + 2:
                 return "car_glass" if roof_front < x < glass_front or glass_back < x < roof_back else paint
             if x > 1.85 and 0.54 + up <= z <= 0.68 + up:
-                return "car_light" if y > 0.4 else "car_trim" if x > 2.16 else paint
-            if x < -1.95 and 0.54 + up <= z <= 0.68 + up and y > 0.3:
+                return "car_trim" if x > 2.24 else "car_light"
+            if -2.24 < x < -1.95 and 0.54 + up <= z <= 0.68 + up:
                 return "car_tail"
             if mirrored <= 1:
                 return "car_trim"
@@ -658,10 +658,10 @@ def _prop(f, meshes, priors):
             for side in (-1, 1):
                 y = side * half_width * (1 - abs(x / half_length) ** 4.5) ** (1 / 4.5)
                 # The arch is the dark gap round the tyre; the rim sits a finger's depth inside the tyre wall.
-                wheel("rubber", x, y + side * 0.002, y - side * 0.3, 0.375 + up * 0.25)
-                wheel("rubber", x, y + side * 0.010, y - side * 0.23, 0.335 + up * 0.25)
-                wheel("car_wheel", x, y + side * 0.014, y - side * 0.05, 0.2 + up * 0.15)
-                wheel("rubber", x, y + side * 0.017, y - side * 0.05, 0.05)
+                wheel("rubber", x, y + side * 0.012, y - side * 0.3, 0.375 + up * 0.25)
+                wheel("rubber", x, y + side * 0.024, y - side * 0.23, 0.335 + up * 0.25)
+                wheel("car_wheel", x, y + side * 0.032, y - side * 0.05, 0.2 + up * 0.15)
+                wheel("rubber", x, y + side * 0.040, y - side * 0.05, 0.05)
         for side in (-1, 1):
             block(paint, (0.86, side * 0.985, 0.99 + up), (0.1, 0.17, 0.11))
         block("plastic_white", (-2.303, 0, 0.52 + up), (0.012, 0.3, 0.15))
@@ -863,7 +863,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 8
+DRESSING_VERSION = 9
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1141,7 +1141,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 6
+HOME_DRESSING_VERSION = 7
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0
