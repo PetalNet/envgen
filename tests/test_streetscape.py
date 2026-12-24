@@ -864,3 +864,11 @@ def test_a_thin_shadow_down_sun_places_a_pole_at_its_base_with_the_height_it_imp
     assert pole["point"] == pytest.approx([-5, 3], abs=0.4)
     assert pole["height_m"] == pytest.approx(7 * math.tan(math.radians(40)), rel=0.08)
     assert "40.0 degrees" in pole["evidence"]
+
+
+def test_a_lot_pinched_in_two_still_gets_rows_in_both_halves():
+    # Two wide yards joined by a neck too narrow for a row.
+    ring = [[0, 0], [60, 0], [60, 20], [70, 20], [70, 0], [130, 0], [130, 50], [70, 50], [70, 30], [60, 30], [60, 50], [0, 50]]
+    rule = lot_dressing([feature("parking_area", ring=ring)], [], None, Tile(0, 0, 1, 512), origins=("evidence", "rule"))
+    rows = [f for f in rule if f["type"] == "line" and math.dist(*f["points"]) == pytest.approx(11.0)]
+    assert {f["points"][0][0] < 60 for f in rows} == {True, False}

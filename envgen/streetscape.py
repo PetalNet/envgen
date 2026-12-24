@@ -899,7 +899,8 @@ def _interior_rows(lot):
     long = max(sides, key=np.linalg.norm)
     u = long / np.linalg.norm(long)
     v = np.array([-u[1], u[0]])
-    corners = np.asarray(core.exterior.coords, float)
+    # The ground left for rows may be in several pieces; one layout runs through them all.
+    corners = shapely.get_coordinates(core)
     along, across = corners @ u, corners @ v
     module = 2 * STALL_DEPTH_M + AISLE_M
     stalls, lines = [], []
