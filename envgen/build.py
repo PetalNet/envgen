@@ -2203,11 +2203,6 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         def build_street():
             areas = [f for f in streetscape_inventory.features if f["type"] == "parking_area"]
             names = [layer["name"] for layer in classes["layers"]]
-            if "rule" in dressing and housing and surface.GRASS in names:
-                streetscape_inventory.features.extend(streetscape.road_curbs(
-                    streetscape_inventory.features,
-                    read_weights(out, classes["layers"])[names.index(surface.GRASS)] > .5,
-                    json.loads((out / housing["file"]).read_text())["buildings"], tile))
             if areas:
                 with rasterio.open(clean) as raster:
                     detail_photo = surface.to_linear(raster.read())
@@ -2232,6 +2227,12 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             if "invented" in dressing and housing:
                 streetscape_inventory.features.extend(streetscape.home_dressing(
                     json.loads((out / housing["file"]).read_text())["buildings"], streetscape_inventory.features, tile, site.seed))
+            # After the drives, which curbs open for.
+            if "rule" in dressing and housing and surface.GRASS in names:
+                streetscape_inventory.features.extend(streetscape.road_curbs(
+                    streetscape_inventory.features,
+                    read_weights(out, classes["layers"])[names.index(surface.GRASS)] > .5,
+                    json.loads((out / housing["file"]).read_text())["buildings"], tile))
             # Shadows obscure albedo even where they do not obscure a boundary or a paint stripe.
             pixels = round(tile.size_m)
             spacing = tile.size_m / pixels

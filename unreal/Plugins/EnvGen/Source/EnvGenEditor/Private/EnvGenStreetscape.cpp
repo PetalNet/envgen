@@ -172,12 +172,22 @@ if (%d==1) {
  modulation*=1-.62*crack;
 }
 if (%d==2) {
- float2 joint=abs(frac(q/1.5)-.5)*1.5;
+ // Slabs lie along the road where the mesh says how (TintB.y is their size in metres), else on the map's grid.
+#if %d
+ bool laid=TintB.y>0;
+ float size=laid?TintB.y:1.5;
+ float2 s=laid?Slab.xy:q/1.5;
+#else
+ bool laid=false;
+ float size=1.5;
+ float2 s=q/1.5;
+#endif
+ float2 joint=(.5-abs(frac(s)-.5))*size;
  float fw=max(length(fwidth(q)),.0001);
  crack=(1-smoothstep(max(0.,.012-fw),.012+fw,min(joint.x,joint.y)))*min(1.,.012/fw);
  modulation*=1-.48*crack;
  // Slabs weather apart: each its own shade, mottled and stained, darker along the joints where water sits.
- float slab=n.hash(floor(q/1.5));
+ float2 id=floor(s); float slab=n.hash(laid?id-16*floor(id/16):id);
  float grime=1-smoothstep(.0,.12,min(joint.x,joint.y));
  float stain=smoothstep(.62,.9,n.value(q*.9+11.))*n.value(q*5.);
  modulation*=(.93+.12*slab)*(.94+.14*(wear-.5)+.08*(n.value(q*11)-.5))*(1-.10*grime)*(1-.22*stain);
@@ -205,18 +215,19 @@ colour=lerp(float3(.065,.08,.0375)*modulation,colour,fade);
 colour*=lerp(float3(1,1,1),float3(TintRG.x,TintRG.y,TintB.x),.20);
 #endif
 return float4(colour,saturate(%.5f+.08*(wear-.5)+.08*crack));
-)HLSL"), Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern,
+)HLSL"), Finish.Pattern, Finish.Pattern, IsTinted(Name) ? 1 : 0, Finish.Pattern, Finish.Pattern, Finish.Pattern,
 			PaintImage ? 1 : 0, Finish.Albedo.R, Finish.Albedo.G, Finish.Albedo.B,
 			Name.StartsWith(TEXT("grass_paint_")) ? 1 : 0, PaintImage ? 1 : 0, IsTinted(Name) ? 1 : 0, Finish.Roughness);
 		if (IsTinted(Name))
 		{
 			// The per-vertex photo tint rides in UV channels 1 and 2: vertex colours would be stored sRGB-encoded.
-			for (int32 Channel = 1; Channel <= 2; ++Channel)
+			// Channel 2's spare half is the slab size, and channel 3 where in the slabs the vertex lies.
+			for (int32 Channel = 1; Channel <= 3; ++Channel)
 			{
 				auto* Coordinates = CastChecked<UMaterialExpressionTextureCoordinate>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureCoordinate::StaticClass()));
 				Coordinates->CoordinateIndex = Channel;
 				FCustomInput& TintInput = Pattern->Inputs.AddDefaulted_GetRef();
-				TintInput.InputName = Channel == 1 ? TEXT("TintRG") : TEXT("TintB");
+				TintInput.InputName = Channel == 1 ? TEXT("TintRG") : Channel == 2 ? TEXT("TintB") : TEXT("Slab");
 				TintInput.Input.Connect(0, Coordinates);
 			}
 		}
@@ -1638,6 +1649,27 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 		const bool bTinted = IsTinted(Name);
 		TArray<FVector3f> Tints;
 		Tints.Init(FVector3f::OneVector, Vertices.Num());
+		TArray<FVector3f> Slabs;
+		Slabs.Init(FVector3f(0, 0, -1), Vertices.Num());
+		if (Row->HasField(TEXT("slab")))
+		{
+			const TArray<TSharedPtr<FJsonValue>>* SlabRows = nullptr;
+			if (!bTinted || !Row->TryGetArrayField(TEXT("slab"), SlabRows) || SlabRows->Num() != Vertices.Num())
+			{
+				Error = FString::Printf(TEXT("streetscape mesh %d: slab needs a paved finish and one entry per vertex"), Index);
+				return false;
+			}
+			for (int32 I = 0; I < SlabRows->Num(); ++I)
+			{
+				TArray<double> S;
+				if (!Numbers((*SlabRows)[I], 3, S))
+				{
+					Error = FString::Printf(TEXT("invalid slab in streetscape mesh %d"), Index);
+					return false;
+				}
+				Slabs[I] = FVector3f(S[0], S[1], S[2]);
+			}
+		}
 		if (Row->HasField(TEXT("tint")))
 		{
 			const TArray<TSharedPtr<FJsonValue>>* TintRows = nullptr;
@@ -1663,7 +1695,7 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 		auto Positions = Attributes.GetVertexPositions();
 		auto Normals = Attributes.GetVertexInstanceNormals();
 		auto UVs = Attributes.GetVertexInstanceUVs();
-		UVs.SetNumChannels(bTinted ? 3 : 1);
+		UVs.SetNumChannels(bTinted ? 4 : 1);
 		const FPolygonGroupID Group = Description.CreatePolygonGroup();
 		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = FName(*Name);
 		// "smooth": a vertex shared by faces that turn less than about fifty degrees takes their common normal, so a
@@ -1756,7 +1788,9 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 				{
 					const FVector3f& Tint = Tints[int32(T[I])];
 					UVs.Set(Corners[I], 1, FVector2f(Tint.X, Tint.Y));
-					UVs.Set(Corners[I], 2, FVector2f(Tint.Z, 1));
+					const FVector3f& Slab = Slabs[int32(T[I])];
+					UVs.Set(Corners[I], 2, FVector2f(Tint.Z, Slab.Z));
+					UVs.Set(Corners[I], 3, FVector2f(Slab.X, Slab.Y));
 				}
 			}
 			Description.CreatePolygon(Group, {Corners[0], Corners[1], Corners[2]});

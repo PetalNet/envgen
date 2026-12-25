@@ -884,12 +884,67 @@ def test_curbs_follow_the_grass_edge_of_a_built_up_street_and_open_at_a_drive():
     grass = np.broadcast_to((abs(y) > 5)[:, None], (400, 400)).copy()  # paved a metre past the mapped width
     grass[np.ix_(y > 0, abs(x - 10) < 3)] = False  # a drive on the north side
     homes = [{"east_m": 0, "north_m": 20}]
-    curbs = road_curbs([street], grass, homes, tile)
+    made = road_curbs([street], grass, homes, tile)
+    curbs, fills = ([f for f in made if f["type"] == kind] for kind in ("curb", "surface"))
     points = np.concatenate([c["points"] for c in curbs])
     assert len(curbs) == 3 and all(c["origin"] == "rule" for c in curbs)
     assert abs(np.abs(points[:, 1]) - 5).max() < 0.5
+    # The strip the map's width leaves out is road too, up to the curb and not on the mapped road.
+    assert fills and {f["material"] for f in fills} == {"asphalt"}
+    strips = np.concatenate([f["ring"] for f in fills])
+    assert np.abs(strips[:, 1]).min() >= 4 - 1e-6 and np.abs(strips[:, 1]).max() < 5.5
     north = [c for c in curbs if c["points"][0][1] > 0]
     assert not any(min(p[0] for p in c["points"]) < 10 < max(p[0] for p in c["points"]) for c in north)
     assert not road_curbs([street], grass, [], tile)  # no buildings, no curbs: a country road
     drive = street | {"evidence": "highway=service; width"}
     assert not road_curbs([drive], grass, homes, tile)
+
+
+def test_the_road_runs_on_to_its_curb_and_its_slabs_lie_along_it(tmp_path):
+    from envgen.streetscape import _slabs, _planar
+
+    tile = Tile(0, 0, 1, 200)
+    way = np.array([[-60.0, -40.0], [60.0, 50.0]])
+    ahead = (way[1] - way[0]) / 150
+    side = np.array([-ahead[1], ahead[0]])
+    ring = [(way[0] + side * 3.6).tolist(), (way[0] - side * 3.6).tolist(), (way[1] - side * 3.6).tolist(), (way[1] + side * 3.6).tolist()]
+    road = {"type": "surface", "id": "osm-way-1-0", "material": "concrete", "ring": ring, "axis": way.tolist()}
+    meshes = []
+    _planar(Polygon(ring), "concrete", 0.04, meshes, tile)
+    assert _slabs(meshes, [road]) == sum(len(m["triangles"]) for m in meshes)
+    for mesh in meshes:
+        slab = np.asarray(mesh["slab"])
+        assert slab[:, 2] == pytest.approx(3.6, abs=0.01) and slab[:, :2].min() >= 0
+        # A joint runs down the centreline: whole slabs lie either side of it.
+        across = (np.asarray(mesh["vertices"])[:, :2] - way[0]) @ side / 3.6
+        apart = slab[:, 1] - across
+        assert np.allclose(apart, apart.round(), atol=0.01)
+    assert _slabs([m | {"material": "asphalt"} for m in meshes], [road]) == 0
+
+
+def test_a_home_car_stands_on_a_drive_that_reaches_the_street_or_is_not_there():
+    from envgen.streetscape import home_dressing
+
+    tile = Tile(0, 0, 1, 200)
+    road = {"type": "surface", "id": "osm-way-1-0", "material": "asphalt", "evidence": "highway=residential",
+            "ring": [(-100, -4), (100, -4), (100, 4), (-100, 4)]}
+
+    def house(ident, x, y, size=5):
+        ring = [(x - size, y - size), (x + size, y - size), (x + size, y + size), (x - size, y + size)]
+        return {"id": ident, "east_m": x, "north_m": y, "rings": [ring],
+                "architecture": {"role": "residential", "centre_m": [x, y], "along": [1, 0], "length_m": 2 * size, "width_m": 2 * size}}
+
+    homes = [house(f"h{i}", -80 + 20 * i, 24) for i in range(9)]
+    made = home_dressing(homes, [road], tile, 3)
+    cars = [f for f in made if f["type"] == "car"]
+    drives = unary_union([Polygon(f["ring"]) for f in made if f["type"] == "surface"])
+    assert cars and all(f["origin"] == "invented" for f in made)
+    street = Polygon(road["ring"])
+    for car in cars:
+        strip = next(d for d in getattr(drives, "geoms", [drives]) if d.contains(LineString([car["point"], car["point"]]).centroid)
+                     or d.distance(LineString([car["point"], (car["point"][0], car["point"][1] + 0.1)])) == 0)
+        assert strip.distance(street) < 1e-6 and strip.intersection(street).area < 1e-6
+    # A shed right across the front leaves no way in, so no car.
+    blocked = [*homes, *({**house(f"s{i}", 0, 11, 1), "rings": [[(-95, 10), (95, 10), (95, 12), (-95, 12)]],
+                          "architecture": {"role": "shed"}} for i in range(1))]
+    assert not [f for f in home_dressing(blocked, [road], tile, 3) if f["type"] in ("car", "surface")]

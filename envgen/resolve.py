@@ -39,7 +39,7 @@ STEP_M = 63.0
 # One Landscape holds a tile up to this side at half a metre. Larger maps are several tiles.
 MAX_TILE_M = 1008.0
 # What a resolve finds; a site resolved by an earlier version is resolved again. 2: the growing season's greenness.
-VERSION = 3
+VERSION = 5
 # The coarse surround is this many times the tile's side.
 CONTEXT_FACTOR = 4
 
@@ -50,12 +50,13 @@ class ResolveError(RuntimeError):
     """The point cannot be turned into a site: it is outside coverage, or a required source is missing."""
 
 
-def _get(url: str, *, data: bytes | None = None, timeout: float = 120, attempts: int = 5) -> bytes:
+def _get(url: str, *, data: bytes | None = None, timeout: float = 120, attempts: int = 5,
+         method: str | None = None) -> bytes:
     """Fetch, asking again with a growing wait when a public service times out or refuses under load."""
     import time
 
     for attempt in range(attempts):
-        request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
+        request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT}, method=method)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
@@ -154,12 +155,13 @@ def find_lidar(lat: float, lon: float, cache: Path, get=_get) -> dict | None:
 def find_canopy(lat: float, lon: float, get=_get) -> dict | None:
     """The canopy height tile over the point, when the bucket has one."""
     url = CANOPY.format(quadkey=quadkey(lat, lon))
-    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=60):
-            pass
-    except OSError:
-        return None
+        get(url, method="HEAD", timeout=60)
+    except OSError as error:
+        # Only the bucket's own answer means there is no tile; a dropped connection means nobody looked.
+        if getattr(error, "code", None) in (403, 404):
+            return None
+        raise
     return {
         "kind": "cog",
         "url": f"/vsicurl/{url}",
