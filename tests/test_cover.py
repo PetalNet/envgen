@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import rasterio
@@ -241,3 +243,14 @@ def test_trees_that_grew_after_the_heights_were_measured_are_fitted_from_the_ima
     assert colour(out, manifest, 52, 63) == pytest.approx(GROUND, abs=3)
     # The painted shadow is a rectangle and the fitted one is cast by a round crown, so a little of it is left.
     assert colour(out, manifest, 63, 80) == pytest.approx(GROUND, abs=12)
+
+
+def test_far_pavement_is_as_dark_as_near_pavement():
+    from envgen import drawn
+
+    pale, dark = drawn.pavement_tone([0.21, 0.19, 0.17]), drawn.pavement_tone([0.06, 0.06, 0.06])
+    assert 0.09 < pale.mean() < 0.12  # bleached asphalt, not the photo's 0.19
+    assert 0.04 < dark.mean() < pale.mean()
+    assert np.ptp(pale) < 0.02
+    source = (Path(__file__).parents[1] / "unreal/Plugins/EnvGen/Source/EnvGenEditor/Private/EnvGenLevelBuild.cpp").read_text(encoding="utf-8")
+    assert "(0.150*(1.0-exp(-luma/0.150))/max(luma,0.001))" in source  # the same curve as the near ground

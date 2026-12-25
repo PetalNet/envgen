@@ -3273,8 +3273,19 @@ float patch=a*0.55+b*0.45;
 				Input.InputName = Name;
 				Input.Input.Connect(Pin, Value);
 			};
-			const auto Weight = [&](FName Name)
+			// A place may have no paving, or no bare soil, at all: there its share is nothing and its relief is flat.
+			const auto Fixed = [&](float Value) -> UMaterialExpression*
 			{
+				UMaterialExpressionConstant* Out = Node<UMaterialExpressionConstant>(Material, 300, 1300);
+				Out->R = Value;
+				return Out;
+			};
+			const auto Weight = [&](FName Name, const FLayer* Layer) -> UMaterialExpression*
+			{
+				if (!Layer)
+				{
+					return Fixed(0.f);
+				}
 				UMaterialExpressionLandscapeLayerSample* Out = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, 1300);
 				Out->ParameterName = Name;
 				return Out;
@@ -3287,10 +3298,10 @@ float patch=a*0.55+b*0.45;
 				return Out;
 			};
 			ShapeInput(TEXT("Here"), GroundPosition);
-			ShapeInput(TEXT("PavedShare"), Weight(PavedLayer));
-			ShapeInput(TEXT("SoilShare"), Weight(SoilLayer));
-			ShapeInput(TEXT("PavedHeight"), Height(*Paved, 1350), 1);
-			ShapeInput(TEXT("SoilHeight"), Height(*Soil, 1400), 1);
+			ShapeInput(TEXT("PavedShare"), Weight(PavedLayer, Paved));
+			ShapeInput(TEXT("SoilShare"), Weight(SoilLayer, Soil));
+			ShapeInput(TEXT("PavedHeight"), Paved ? Height(*Paved, 1350) : Fixed(0.5f), Paved ? 1 : 0);
+			ShapeInput(TEXT("SoilHeight"), Soil ? Height(*Soil, 1400) : Fixed(0.5f), Soil ? 1 : 0);
 			ShapeInput(TEXT("StoneHeight"), Height(Manifest.Rubble[0], 1450), 1);
 			if (StreetscapeMask)
 			{

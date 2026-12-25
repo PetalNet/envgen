@@ -1582,6 +1582,8 @@ def build_context(
         means = [layer.get("mean_linear_rgb") or linear[:, labels == index].mean(axis=1) if (labels == index).any()
                  else layer.get("mean_linear_rgb") or linear.reshape(3, -1).mean(axis=1)
                  for index, layer in enumerate(classes["layers"])]
+        if surface.PAVED in names:
+            means[names.index(surface.PAVED)] = drawn.pavement_tone(means[names.index(surface.PAVED)])
         if surface.PAVED in names and surface.GRASS in names:
             field = drawn.dry_fields(linear, labels == names.index(surface.PAVED), pixel)
             labels = np.where(field, len(names), labels)
