@@ -274,4 +274,7 @@ class, not seen; the sizes are MUTCD priors.
 
 Under the `rule` dressing, streets (trunk to residential) within 80 m of a building get a concrete curb where their
 paving meets grass, looked for up to 3.5 m past the mapped width and smoothed to a line. Curbs stop at drives, paths
-and side roads. That a street is curbed is a prior; where its edge lies is read from the ground classes.
+and side roads. That a street is curbed is a prior; where its edge lies is read from the ground classes. The road's
+own surface runs on to the curb. A `surface` may carry an `axis`, its centreline: concrete slabs are then laid along
+it, a lane (about 3.6 m) or a path's width across, instead of on the map's grid. An invented parked car at a home
+stands on an invented drive that reaches the street, and is left out where no drive fits.

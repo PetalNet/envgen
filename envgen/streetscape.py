@@ -57,7 +57,7 @@ DEFAULTS = {
 GEOMETRY = {
     "decal": {"image", "bounds_m"},
     "parking_area": {"ring"},
-    "surface": {"ring", "material"},
+    "surface": {"ring", "material", "axis"},
     "line": {"points", "material", "width_m"},
     "curb": {"points", "width_m", "height_m"},
     "fence": {"points", "height_m", "ground_anchor"},
@@ -204,6 +204,13 @@ def _feature(raw, tile: Tile) -> tuple[dict, list[str]]:
             raise SiteError(f"{label}: {key} must be a positive integer" + (" (2 or 4)" if key == "arms" else ""))
     if "floodlight" in f and type(f["floodlight"]) is not bool:
         raise SiteError(f"{label}: floodlight must be boolean")
+    if "axis" in f:
+        axis = f["axis"]
+        if not isinstance(axis, list) or len(axis) < 2 or any(not isinstance(p, list) or len(p) != 2 for p in axis):
+            raise SiteError(f"{label}: axis needs two or more [east, north] points")
+        f["axis"] = [tuple(_number(v, f"{label}.axis") for v in p) for p in axis]
+        if any(a == b for a, b in pairwise(f["axis"])):
+            raise SiteError(f"{label}: degenerate axis segment")
     # Optional per-segment anchors are explicit measured EN locations, one for each input segment.
     if "ground_anchor" in f:
         anchors = f["ground_anchor"]
@@ -814,13 +821,72 @@ CURBED = ("trunk", "primary", "secondary", "tertiary", "unclassified", "resident
 CURB_SEARCH_M = 3.5  # how far past the mapped edge the paving may run on before grass
 CURB_GAP_M = 2.0  # a shorter break in the grass is noise in the class map, not a drive
 CURB_RUN_M = 5.0  # no shorter pieces
+SLAB_M = 3.6  # concrete is cast about a lane wide. Prior.
+SLAB_REACH_M = 15.0  # farther from a centreline than this is a yard, not a road
 CURB_BUILT_UP_M = 80.0  # a street this near a building is in a built-up place
+
+
+def _slabs(meshes: list[dict], features: list[dict]) -> int:
+    """Lay concrete slabs along each road: per vertex, slabs along and across its centreline, and their size in metres.
+
+    Pavement is cast lane by lane along the road, and a path in squares as wide as it is. A triangle takes the
+    centreline nearest its middle, so joints follow a bend. Ground with no centreline keeps the map's own grid.
+    """
+    starts, vectors, before, sizes, shifts = [], [], [], [], []
+    for f in features:
+        if f["type"] != "surface" or f["material"] != "concrete" or "axis" not in f:
+            continue
+        line = LineString(f["axis"])
+        reach = Polygon(f["ring"]).intersection(line.buffer(0.05))
+        width = min(max(2 * float(np.max([line.distance(shapely.Point(p)) for p in f["ring"]])), 0.8), 60.0)
+        if not reach.is_empty and reach.length > 1:
+            width = min(width, 1.1 * Polygon(f["ring"]).area / max(reach.length / 2, 1.0))
+        lanes = max(round(width / SLAB_M), 1)
+        run = 0.0
+        for a, b in pairwise(f["axis"]):
+            starts.append(a)
+            vectors.append((b[0] - a[0], b[1] - a[1]))
+            before.append(run)
+            sizes.append(width / lanes)
+            shifts.append(0.0 if lanes % 2 == 0 else 0.5)
+            run += math.dist(a, b)
+    if not starts:
+        return 0
+    starts, vectors, before, sizes, shifts = (np.asarray(v, float) for v in (starts, vectors, before, sizes, shifts))
+    lengths = np.linalg.norm(vectors, axis=1)
+    units = vectors / lengths[:, None]
+    laid = 0
+    for mesh in meshes:
+        if mesh["material"] != "concrete" or mesh["collision"] or "anchor_m" in mesh:
+            continue
+        vertices = np.asarray(mesh["vertices"], float)[:, :2]
+        triangles = np.asarray(mesh["triangles"])
+        middle = vertices[triangles].mean(axis=1)
+        off = middle[:, None] - starts[None]
+        along = np.clip((off * units).sum(axis=2), 0, lengths)
+        far = np.linalg.norm(off - along[..., None] * units, axis=2)
+        near = far.argmin(axis=1)
+        slab = np.zeros((len(vertices), 3))
+        slab[:, 2] = -1
+        for triangle, k, distance in zip(triangles, near, far[np.arange(len(near)), near], strict=True):
+            if distance > SLAB_REACH_M:
+                continue
+            rel = vertices[triangle] - starts[k]
+            u = (before[k] + rel @ units[k]) / sizes[k]
+            v = (rel @ np.array([-units[k, 1], units[k, 0]])) / sizes[k] + shifts[k]
+            # Small numbers keep the joints sharp; the shader counts slabs in sixteens.
+            slab[triangle] = np.column_stack((u - 16 * math.floor(u.min() / 16), v - 16 * math.floor(v.min() / 16),
+                                              np.full(3, sizes[k])))
+            laid += 1
+        if (slab[:, 2] > 0).any():
+            mesh["slab"] = slab.round(4).tolist()
+    return laid
 
 
 def road_curbs(features, grass, buildings, tile):
     """Curbs along mapped streets, wherever grass meets the carriageway near buildings; open at drives and junctions."""
     surfaces = [(f, Polygon(f["ring"]).buffer(0)) for f in features
-                if f["type"] == "surface" and str(f["id"]).startswith("osm-way-")]
+                if f["type"] == "surface" and str(f["id"]).startswith(("osm-way-", "home-drive-"))]
     streets = [polygon for f, polygon in surfaces
                if any(f"highway={name}," in f.get("evidence", "") or f"highway={name};" in f.get("evidence", "")
                       for name in CURBED)]
@@ -837,7 +903,8 @@ def road_curbs(features, grass, buildings, tile):
     edge = carriage.buffer(width / 2, join_style="mitre").boundary
     edge = edge.intersection(built_up).intersection(box(-half + 1, -half + 1, half - 1, half - 1))
     edge = edge.difference(others.buffer(0.3))
-    curbs = []
+    curbs, fills = [], []
+    finishes = [(f["material"], polygon) for f, polygon in surfaces if any(polygon is street for street in streets)]
     for line in shapely.get_parts(shapely.line_merge(edge)):
         if line.geom_type != "LineString" or line.length < CURB_RUN_M:
             continue
@@ -865,7 +932,21 @@ def road_curbs(features, grass, buildings, tile):
                 continue
             # A curb is laid to a line; the class map's edge wanders.
             reach = ndimage.gaussian_filter1d(ndimage.median_filter(onset[part], 31, mode="nearest"), 10, mode="nearest")
-            run = LineString(points[part] + across[part] * reach[:, None]).simplify(0.05)
+            kerb = points[part] + across[part] * reach[:, None]
+            # The road's own surface runs on to the curb, past the width the map's class gives it.
+            inner = points[part] + across[part] * (reach - width / 2)[:, None]
+            strip = Polygon(np.concatenate((points[part] - across[part] * width / 2, inner[::-1]))).buffer(0)
+            strip = strip.difference(carriage).difference(others)
+            middle = shapely.Point(points[(part.start + part.stop) // 2])
+            finish = min(finishes, key=lambda item: item[1].distance(middle))[0]
+            for piece in _polygons(strip):
+                piece = Polygon(piece.exterior).simplify(0.03)
+                if piece.area > 0.5 and piece.is_valid and piece.geom_type == "Polygon":
+                    fills.append({"type": "surface", "id": f"road-shoulder-{len(fills)}", "material": finish,
+                                  "ring": [[round(c, 3) for c in p[:2]] for p in piece.exterior.coords[:-1]],
+                                  "confidence": 0.3, "origin": "rule",
+                                  "evidence": "paving seen between a mapped street and its curb"})
+            run = LineString(kerb).simplify(0.05)
             run = run.difference(others.buffer(0.3))
             for run in shapely.get_parts(run):
                 if run.length < CURB_RUN_M:
@@ -874,7 +955,7 @@ def road_curbs(features, grass, buildings, tile):
                               "points": [[round(c, 3) for c in p[:2]] for p in run.coords],
                               "width_m": width, "height_m": height, "confidence": 0.3, "origin": "rule",
                               "evidence": "grass meets a mapped street near buildings; that it is curbed is a prior"})
-    return curbs
+    return curbs + fills
 
 
 def parking_details(areas, photo, grass, tile):
@@ -944,7 +1025,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 12
+DRESSING_VERSION = 13
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1222,10 +1303,28 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 9
+HOME_DRESSING_VERSION = 10
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
+DRIVE_M = 3.0  # a drive one car wide. Prior.
+DRIVE_REACH_M = 40.0
 ROAD_REACH_M = 45.0
+
+
+def _drive(spot, forward, roads, walls):
+    """The strip from the wall behind a parked car to the street before it, off the paving already there; [] if blocked."""
+    to_street = LineString([spot, spot + forward * DRIVE_REACH_M]).intersection(roads)
+    if to_street.is_empty:
+        return []
+    ahead = shapely.Point(spot).distance(to_street)
+    behind = next((d for d in np.arange(2.5, 7.0, 0.25)
+                   if len(walls.query(shapely.Point(spot - forward * d), predicate="intersects"))), 2.75) - 0.25
+    strip = LineString([spot - forward * behind, spot + forward * (ahead + 0.5)]).buffer(DRIVE_M / 2, cap_style="flat")
+    # The house's own corner may clip the strip; another building across it means there is no way through.
+    if any(strip.intersection(walls.geometries[k]).area > 1.0 for k in walls.query(strip, predicate="intersects")):
+        return []
+    pieces = [Polygon(p.exterior) for p in _polygons(strip.difference(roads))]
+    return [p for p in pieces if p.is_valid and p.area > 1.0]
 
 
 def home_dressing(buildings, features, tile, seed: int = 0):
@@ -1238,6 +1337,10 @@ def home_dressing(buildings, features, tile, seed: int = 0):
         return []
     roads = [Polygon(f["ring"]) for f in features if f["type"] == "surface" and f.get("material") in ("asphalt", "concrete")]
     roads = shapely.union_all([r for r in roads if r.is_valid]) if roads else None
+    # A drive leads to a street, not to the pavement or a path before it.
+    streets = [Polygon(f["ring"]) for f in features if f["type"] == "surface" and f.get("material") in ("asphalt", "concrete")
+               and not any(f"highway={name}" in f["evidence"] for name in ("footway", "cycleway", "path", "pedestrian", "steps"))]
+    streets = shapely.union_all([r for r in streets if r.is_valid])
     walls = shapely.STRtree([Polygon(b["rings"][0]).buffer(0.3) for b in buildings if b.get("rings")])
     half = tile.size_m / 2 - 2
     out = []
@@ -1301,12 +1404,18 @@ def home_dressing(buildings, features, tile, seed: int = 0):
             room = float(np.hypot(*(kerb - centre))) - depth
             if room >= 7.5:
                 spot = centre + forward * (depth + min(room - 3.6, rng.uniform(3.2, 5.0))) - side * rng.uniform(0.2, 0.7) * width
-                before = len(out)
-                add("car", home, "a car parked on the drive", spot, facing + (180 if rng.random() < 0.7 else 0) + rng.uniform(-3, 3),
-                    **_car_look(rng))
-                if len(out) > before and any(len(walls.query(shapely.Point(spot + forward * d), predicate="intersects"))
-                                             for d in (-2.3, 2.3)):
-                    out.pop()
+                look = _car_look(rng)
+                heading = facing + (180 if rng.random() < 0.7 else 0) + rng.uniform(-3, 3)
+                drive = _drive(spot, forward, streets, walls)
+                if drive and clear(spot) and not any(len(walls.query(shapely.Point(spot + forward * d), predicate="intersects"))
+                                                     for d in (-2.3, 2.3)):
+                    for piece in drive:
+                        out.append({"id": f"home-drive-{len(out)}", "type": "surface", "material": "concrete",
+                                    "origin": "invented", "confidence": 0.0,
+                                    "evidence": "invented: a drive for the parked car; not observed at this building",
+                                    "ring": [[round(float(c), 3) for c in p[:2]] for p in piece.exterior.coords[:-1]],
+                                    "axis": [[round(float(c), 3) for c in p] for p in (spot, spot + forward)]})
+                    add("car", home, "a car parked on the drive", spot, heading, **look)
         if draw["bicycle"]:
             add("bicycle", home, "a bicycle against a side wall", centre - side * (width + 0.45) + forward * rng.uniform(-0.5, 0.5) * depth,
                 facing + rng.uniform(-4, 4))
@@ -1441,6 +1550,8 @@ def build_inventory(
             raise SiteError(f"feature {f['id']}: generated geometry outside tile")
     meshes = _bounded(meshes)
     tint = _tint(meshes, photo, tile) if photo is not None else {}
+    if _slabs(meshes, features):
+        priors.append(f"concrete slabs follow each road's centreline, about {SLAB_M} m or the path's width across")
     if tint:
         priors.append(
             f"{', '.join(tint)}: per-vertex tint is visible paving over its material median, clamped to {TINT_RANGE}; masked vertices keep the base finish"

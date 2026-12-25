@@ -1056,14 +1056,14 @@ namespace
 		Camera.Input.Connect(0, Eye);
 		// Close colour stays registered with the scan normal and relief. Offset cells hide distant repeats.
 		// A scan's own broad light and dark patches would come round again every repeat and read as ripples, so
-		// they are divided out: its last mip is its mean, three before that its patches. Counted from the end,
+		// they are divided out: its last mip is its mean, four before that its patches. Counted from the end,
 		// because only the small mips are sure to be loaded.
 		Bomb->Code = TEXT(R"(
 float2 dx=ddx(UV), dy=ddy(UV);
 uint wide,high,levels; Scan.GetDimensions(0,wide,high,levels);
 float last=float(levels)-1;
 float3 mean=Texture2DSampleLevel(Scan,ScanSampler,UV,last).rgb;
-#define EVEN(p) (Texture2DSampleGrad(Scan,ScanSampler,p,dx,dy).rgb*mean/max(Texture2DSampleLevel(Scan,ScanSampler,p,max(last-3,0)).rgb,0.002))
+#define EVEN(p) (Texture2DSampleGrad(Scan,ScanSampler,p,dx,dy).rgb*mean/max(Texture2DSampleLevel(Scan,ScanSampler,p,max(last-4,0)).rgb,0.002))
 float blend=smoothstep(1500,3000,distance(Here,Eye));
 [branch] if(blend<=0) return EVEN(UV);
 float2 skew = float2(UV.x + UV.y*0.57735027, UV.y*1.15470054);

@@ -178,6 +178,14 @@ def _ring(piece, half: float) -> list[list[float]] | None:
     return None
 
 
+def _axis(points, half: float) -> list:
+    """The centreline a road's slabs are laid along: whole segments, those that come near the tile."""
+    line = [[round(c, 2) for c in p] for p in LineString(points).simplify(0.05).coords]
+    line = [p for i, p in enumerate(line) if not i or p != line[i - 1]]
+    near = [i for i in range(len(line) - 1) if LineString(line[i:i + 2]).intersects(box(-half, -half, half, half))]
+    return line[near[0]:near[-1] + 2] if near else line
+
+
 def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
     """The streetscape inventory (tile-centred east/north metres) for an Overpass JSON response, and counts."""
     to_site = Transformer.from_crs(4326, crs, always_xy=True).transform
@@ -246,6 +254,7 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
         if len(points) < 2:
             continue
         width, basis = _width(tags)
+        axis = _axis(points, half)
         finish = SURFACES.get(tags.get("surface"), CLASSES[tags["highway"]][1])
         shape = LineString(points).buffer(width / 2, cap_style="flat", join_style="mitre", mitre_limit=2.0)
         tapered = False
@@ -301,6 +310,7 @@ def inventory(osm: dict, tile: Tile, crs: str) -> tuple[dict, dict]:
                     "type": "surface",
                     "material": finish,
                     "ring": ring,
+                    "axis": axis,
                     "confidence": TAG_CONFIDENCE if basis == "tag" else INFERRED_CONFIDENCE,
                     "evidence": f"OpenStreetMap way {way['id']} centreline, highway={tags['highway']}; {source}",
                 }
