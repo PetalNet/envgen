@@ -13,10 +13,12 @@ import scipy
 from PIL import Image
 from rasterio.enums import Resampling
 from rasterio.errors import WindowError
+from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from rasterio.warp import reproject, transform, transform_bounds
 from rasterio.windows import Window, from_bounds
 from scipy import ndimage
+from shapely.geometry import Polygon
 
 from . import imagery as imagery_sources
 from . import (
@@ -665,6 +667,22 @@ def fit_to_reflectance(
         raise SiteError(f"sources.reflectance: {error}") from error
 
 
+def mapped_ground(site: Site, roofs: np.ndarray | None) -> np.ndarray | None:
+    """Where the streetscape source maps a road, path or lot, or a building stands, on the Landscape's vertices."""
+    if not site.streetscape or not Path(site.streetscape.location).is_file():
+        return None
+    tile = site.tile
+    raw = json.loads(Path(site.streetscape.location).read_text(encoding="utf-8"))
+    rings = [Polygon(f["ring"]).buffer(0) for f in raw.get("features", [])
+             if f.get("type") in ("surface", "parking_area") and len(f.get("ring", ())) >= 3]
+    if not rings:
+        return None
+    half, cell = tile.size_m / 2, tile.quad_m
+    mapped = rasterize([(ring, 1) for ring in rings if not ring.is_empty], (tile.vertices, tile.vertices),
+                       transform=from_origin(-half - cell / 2, half + cell / 2, cell, cell), all_touched=True).astype(bool)
+    return mapped | _sample_cells(roofs, tile.vertices) if roofs is not None else mapped
+
+
 def build_surface(
     site: Site,
     imagery: Path,
@@ -702,6 +720,12 @@ def build_surface(
                              [site.reflectance.band("nir")])[0]
                 now = (near - red) / np.maximum(near + red, 1e-4)
         labels, names, fit["seasonal_soil"] = surface.soil_that_grows(labels, names, peak, tile.quad_m, redness, now)
+        labels, fit["soil_to_its_edge"] = surface.soil_to_its_edge(
+            labels, names, (rgb[0] - rgb[2]) / np.maximum(rgb.sum(axis=0), 1e-6), tile.quad_m)
+    mapped = mapped_ground(site, roofs)
+    if mapped is not None:
+        labels, fit["unconnected_paving"] = surface.unconnected_paving(labels, names, mapped, rgb.mean(axis=0), tile.quad_m)
+        fit["priors"].append("prior: a dull patch of paving that no mapped road, lot or building touches is grass")
     mask_files = []
     if site.mask_imagery:
         mask_reference = np.array([imagery_sources.NAMES.index(name) for name in names], dtype=np.uint8)[labels]
@@ -1804,6 +1828,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
              sources.get("survey_orthophoto")] if site.mask_imagery else None,
             [sources["reflectance"]["sha256"], site.reflectance.date] if reflectance else None,
             [sha256_file(greenness), surface.GREENS_UP, surface.SOIL_MIN_WIDTH_M] if greenness else None,
+            [sha256_file(Path(site.streetscape.location))
+             if site.streetscape and Path(site.streetscape.location).is_file() else None,
+             surface.CONNECTED_M, surface.UNCONNECTED_MAX_M2, surface.SOIL_RIM_M],
             [surface.ISLAND_MAX_M2, surface.NEVER_GREEN, surface.EARTH_RED, surface.GREEN_NOW],
             (surface.BARE_NIR_INDEX, surface.BARE_GREEN_INDEX),
             surface.PURE_SHARE,
@@ -2175,6 +2202,12 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
 
         def build_street():
             areas = [f for f in streetscape_inventory.features if f["type"] == "parking_area"]
+            names = [layer["name"] for layer in classes["layers"]]
+            if "rule" in dressing and housing and surface.GRASS in names:
+                streetscape_inventory.features.extend(streetscape.road_curbs(
+                    streetscape_inventory.features,
+                    read_weights(out, classes["layers"])[names.index(surface.GRASS)] > .5,
+                    json.loads((out / housing["file"]).read_text())["buildings"], tile))
             if areas:
                 with rasterio.open(clean) as raster:
                     detail_photo = surface.to_linear(raster.read())
@@ -2184,7 +2217,6 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
                     detail_photo[:, hidden] = np.nan
                 elif roofs is not None:
                     detail_photo[:, _sample_cells(roofs, n)] = np.nan
-                names = [layer["name"] for layer in classes["layers"]]
                 grass = (_sample_cells(read_weights(out, classes["layers"])[names.index(surface.GRASS)] > .5, n)
                          if surface.GRASS in names else np.zeros((n, n), dtype=bool))
                 details = streetscape.parking_details(areas, detail_photo, grass, tile)

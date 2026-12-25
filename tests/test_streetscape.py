@@ -872,3 +872,24 @@ def test_a_lot_pinched_in_two_still_gets_rows_in_both_halves():
     rule = lot_dressing([feature("parking_area", ring=ring)], [], None, Tile(0, 0, 1, 512), origins=("evidence", "rule"))
     rows = [f for f in rule if f["type"] == "line" and math.dist(*f["points"]) == pytest.approx(11.0)]
     assert {f["points"][0][0] < 60 for f in rows} == {True, False}
+
+
+def test_curbs_follow_the_grass_edge_of_a_built_up_street_and_open_at_a_drive():
+    from envgen.streetscape import road_curbs
+
+    tile = Tile(0, 0, 1, 200)
+    street = {"type": "surface", "id": "osm-way-1-0", "material": "asphalt", "evidence": "highway=residential; width",
+              "ring": [[-100, -4], [100, -4], [100, 4], [-100, 4]]}
+    y, x = 100 - (np.arange(400) + 0.5) / 2, (np.arange(400) + 0.5) / 2 - 100
+    grass = np.broadcast_to((abs(y) > 5)[:, None], (400, 400)).copy()  # paved a metre past the mapped width
+    grass[np.ix_(y > 0, abs(x - 10) < 3)] = False  # a drive on the north side
+    homes = [{"east_m": 0, "north_m": 20}]
+    curbs = road_curbs([street], grass, homes, tile)
+    points = np.concatenate([c["points"] for c in curbs])
+    assert len(curbs) == 3 and all(c["origin"] == "rule" for c in curbs)
+    assert abs(np.abs(points[:, 1]) - 5).max() < 0.5
+    north = [c for c in curbs if c["points"][0][1] > 0]
+    assert not any(min(p[0] for p in c["points"]) < 10 < max(p[0] for p in c["points"]) for c in north)
+    assert not road_curbs([street], grass, [], tile)  # no buildings, no curbs: a country road
+    drive = street | {"evidence": "highway=service; width"}
+    assert not road_curbs([drive], grass, homes, tile)

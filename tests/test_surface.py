@@ -413,3 +413,34 @@ def test_ground_that_greens_up_and_is_green_on_the_date_is_grass_and_a_field_bar
     assert (moved[:, :55] == names.index("soil")).all() and (moved[:, 65:] == names.index("grass")).all()
     assert record["in_leaf_on_the_date"]["to_grass_fraction"] == pytest.approx(0.5, abs=0.02)
     assert record["moved_fraction"] == pytest.approx(0.5, abs=0.02)
+
+
+def test_dull_paving_nothing_leads_to_is_grass_and_a_road_a_lot_and_a_pale_path_stay():
+    names = [surface.GRASS, surface.PAVED]
+    labels, brightness = np.zeros((200, 200), int), np.full((200, 200), 0.1)
+    mapped = np.zeros((200, 200), bool)
+    mapped[95:105] = True
+    labels[95:105], brightness[95:105] = 1, 0.4  # a mapped road
+    labels[60:95, 20:60], brightness[60:95, 20:60] = 1, 0.12  # a dark lot off it
+    labels[20:40, 150:180], brightness[20:40, 150:180] = 1, 0.12  # dead grass in the field
+    labels[150:154, 20:180], brightness[150:154, 20:180] = 1, 0.45  # an unmapped pale path
+    found, record = surface.unconnected_paving(labels, names, mapped, brightness, 0.5)
+    expected = labels.copy()
+    expected[20:40, 150:180] = 0
+    assert np.array_equal(found, expected) and record["patches"] == 1
+    untouched, record = surface.unconnected_paving(labels, names, np.zeros_like(mapped), brightness, 0.5)
+    assert np.array_equal(untouched, labels) and record["moved_fraction"] == 0
+
+
+def test_bare_earth_reaches_its_own_colours_edge_and_not_along_the_path_beside_it():
+    names = [surface.GRASS, surface.PAVED, surface.SOIL]
+    y, x = np.ogrid[:200, :200]
+    away = np.hypot(y - 100, x - 100) * 0.5
+    labels, redness = np.zeros((200, 200), int), np.zeros((200, 200))
+    labels[away < 20], redness[away < 20] = 1, 0.2
+    labels[away < 15] = 2
+    path = np.broadcast_to(abs(y - 100) < 4, away.shape) & (away >= 20)
+    labels[path] = 1
+    found, record = surface.soil_to_its_edge(labels, names, redness, 0.5)
+    assert (found[away < 19] == 2).all() and (found[path & (away > 21)] == 1).all()
+    assert record["moved_fraction"] > 0

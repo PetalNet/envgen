@@ -809,6 +809,74 @@ def _tint(meshes: list[dict], photo: np.ndarray, tile: Tile) -> dict:
     return summary
 
 
+# Streets that are curbed in built-up places, by OpenStreetMap class; drives and alleys mostly are not. Priors.
+CURBED = ("trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street")
+CURB_SEARCH_M = 3.5  # how far past the mapped edge the paving may run on before grass
+CURB_GAP_M = 2.0  # a shorter break in the grass is noise in the class map, not a drive
+CURB_RUN_M = 5.0  # no shorter pieces
+CURB_BUILT_UP_M = 80.0  # a street this near a building is in a built-up place
+
+
+def road_curbs(features, grass, buildings, tile):
+    """Curbs along mapped streets, wherever grass meets the carriageway near buildings; open at drives and junctions."""
+    surfaces = [(f, Polygon(f["ring"]).buffer(0)) for f in features
+                if f["type"] == "surface" and str(f["id"]).startswith("osm-way-")]
+    streets = [polygon for f, polygon in surfaces
+               if any(f"highway={name}," in f.get("evidence", "") or f"highway={name};" in f.get("evidence", "")
+                      for name in CURBED)]
+    if not streets or not len(buildings):
+        return []
+    half, n = tile.size_m / 2, grass.shape[0]
+    spacing = tile.size_m / n
+    width, height = DEFAULTS["curb"]["width_m"], DEFAULTS["curb"]["height_m"]
+    # Each way was cut from the ones before it; closing the hairlines between them leaves one carriageway.
+    carriage = shapely.union_all(streets).buffer(0.1, join_style="mitre").buffer(-0.1, join_style="mitre")
+    others = shapely.union_all([polygon for f, polygon in surfaces] + [
+        Polygon(f["ring"]).buffer(0) for f in features if f["type"] == "parking_area"]).difference(carriage)
+    built_up = shapely.union_all([shapely.Point(b["east_m"], b["north_m"]) for b in buildings]).buffer(CURB_BUILT_UP_M)
+    edge = carriage.buffer(width / 2, join_style="mitre").boundary
+    edge = edge.intersection(built_up).intersection(box(-half + 1, -half + 1, half - 1, half - 1))
+    edge = edge.difference(others.buffer(0.3))
+    curbs = []
+    for line in shapely.get_parts(shapely.line_merge(edge)):
+        if line.geom_type != "LineString" or line.length < CURB_RUN_M:
+            continue
+        count = max(int(line.length / 0.5), 2)
+        at = np.linspace(0, line.length, count + 1)
+        points = shapely.get_coordinates(shapely.line_interpolate_point(line, at))
+        along = np.gradient(points, axis=0)
+        across = np.column_stack((along[:, 1], -along[:, 0])) / np.maximum(np.linalg.norm(along, axis=1), 1e-9)[:, None]
+        # The mapped width is a class default, so the real paving often runs on past it: look outward for the grass.
+        probe = shapely.contains_xy(carriage, points + across * width)
+        across[probe] *= -1
+        steps = np.arange(0, CURB_SEARCH_M + spacing, spacing / 2)
+        seen = points[:, None] + across[:, None] * steps[None, :, None]
+        row = np.clip(((half - seen[..., 1]) / spacing).astype(int), 0, n - 1)
+        col = np.clip(((seen[..., 0] + half) / spacing).astype(int), 0, n - 1)
+        hit = grass[row, col]
+        on, onset = hit.any(axis=1), steps[hit.argmax(axis=1)]
+        labels, _ = ndimage.label(~on)
+        for part, in ndimage.find_objects(labels):
+            if part.start > 0 and part.stop < len(on) and (part.stop - part.start) * line.length / count < CURB_GAP_M:
+                on[part] = True
+                onset[part] = (onset[part.start - 1] + onset[part.stop]) / 2
+        for part, in ndimage.find_objects(ndimage.label(on)[0]):
+            if (part.stop - 1 - part.start) * line.length / count < CURB_RUN_M:
+                continue
+            # A curb is laid to a line; the class map's edge wanders.
+            reach = ndimage.gaussian_filter1d(ndimage.median_filter(onset[part], 31, mode="nearest"), 10, mode="nearest")
+            run = LineString(points[part] + across[part] * reach[:, None]).simplify(0.05)
+            run = run.difference(others.buffer(0.3))
+            for run in shapely.get_parts(run):
+                if run.length < CURB_RUN_M:
+                    continue
+                curbs.append({"type": "curb", "id": f"road-curb-{len(curbs)}",
+                              "points": [[round(c, 3) for c in p[:2]] for p in run.coords],
+                              "width_m": width, "height_m": height, "confidence": 0.3, "origin": "rule",
+                              "evidence": "grass meets a mapped street near buildings; that it is curbed is a prior"})
+    return curbs
+
+
 def parking_details(areas, photo, grass, tile):
     """Resolve small planted islands and narrow painted lines only inside mapped, visible parking areas."""
     n = photo.shape[1]
@@ -876,7 +944,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 11
+DRESSING_VERSION = 12
 
 
 def _shadow_poles(lot, photo, tile, sun):
