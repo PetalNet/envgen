@@ -338,6 +338,11 @@ Limits:
   (`greenness.tif`): unvegetated ground at least 14 m wide whose patch is mostly above 0.5 is soil, because pavement
   never greens up (`surface.seasonal_soil` in `build.json`). Narrower ground is not judged: a lane between
   lawns reads as green as its verges at that cell size. A field left fallow all year stays paved.
+- Bare earth then takes in the paved rim round it, up to 8 m wide, that has its colour in the photo: the greenness
+  has ten-metre cells and stops short of the edge (`surface.soil_to_its_edge`).
+- With a streetscape source, a patch of paving under 5000 m² that lies more than 4 m from every mapped road, lot and
+  building and is duller than the tile's connected paving becomes grass: dead or cut grass reads like asphalt, and
+  paving is laid from a road (`surface.unconnected_paving`). A brighter patch stays, as it may be an unmapped path.
 - Imagery from one date: dry turf can look like soil and green turf like a lawn; the split follows the day.
 
 ### Woodland floor

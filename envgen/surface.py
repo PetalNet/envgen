@@ -353,6 +353,70 @@ def apply_splits(rgb: np.ndarray, nir: np.ndarray | None, splits: list[dict]) ->
 # measurement: a pad this small exists, but far more often it is where a tree, a car or a shadow was taken out of
 # the photo, and a blot of paving in a lawn is the worse mistake.
 ISLAND_MAX_M2 = 80.0
+# Paving within this of a mapped road, lot or building is connected to it; an unconnected patch up to this size is
+# not paving. A larger one may be a yard the map misses. Priors.
+CONNECTED_M = 4.0
+UNCONNECTED_MAX_M2 = 5000.0
+# How far bare earth may reach past where the season's ten-metre cells stopped it. Prior.
+SOIL_RIM_M = 8.0
+
+
+def unconnected_paving(labels: np.ndarray, names: list[str], mapped: np.ndarray, brightness: np.ndarray,
+                       cell_m: float) -> tuple[np.ndarray, dict]:
+    """Take back paving that nothing leads to: patches touching no mapped road, lot or building.
+
+    Dead or cut grass and wet hollows are as grey-brown to the vegetation index as asphalt. Paving is laid from a
+    road; a patch alone in a field is not paving. A patch as bright as the tile's connected paving may be
+    an unmapped path and stays; a darker one is grass that is not green.
+    """
+    record = {"smaller_than_m2": UNCONNECTED_MAX_M2, "near_m": CONNECTED_M}
+    if PAVED not in names or GRASS not in names or not mapped.any():
+        return labels, record | {"moved_fraction": 0.0, "reason": "no paving, grass or map to judge by"}
+    paved, grass = labels == names.index(PAVED), labels == names.index(GRASS)
+    patches, count = ndimage.label(paved, np.ones((3, 3)))
+    if not count:
+        return labels, record | {"moved_fraction": 0.0, "reason": "no paving"}
+    index = np.arange(1, count + 1)
+    near = ndimage.distance_transform_edt(~mapped) * cell_m <= CONNECTED_M
+    alone = ~ndimage.maximum(near, patches, index).astype(bool)
+    alone &= ndimage.sum_labels(np.ones(labels.shape), patches, index) * cell_m**2 < UNCONNECTED_MAX_M2
+    connected = paved & ~np.concatenate(([False], alone))[patches]
+    if not alone.any() or not connected.any() or not grass.any():
+        return labels, record | {"moved_fraction": 0.0, "reason": "no paving stands alone"}
+    middle = np.sqrt(float(np.median(brightness[connected])) * float(np.median(brightness[grass])))
+    bright = np.asarray(ndimage.median(brightness, patches, index)) > middle
+    to_grass = np.concatenate(([False], alone & ~bright))[patches]
+    labels = labels.copy()
+    labels[to_grass] = names.index(GRASS)
+    return labels, record | {"patches": int((alone & ~bright).sum()), "moved_fraction": float(to_grass.mean())}
+
+
+def soil_to_its_edge(labels: np.ndarray, names: list[str], redness: np.ndarray, cell_m: float) -> tuple[np.ndarray, dict]:
+    """Carry bare earth out over the paved rim round it that has the earth's colour.
+
+    The season's greenness that tells earth from paving has cells ten metres across, so earth stops short of its
+    edge and a ball field's dirt gets a ring of concrete. `redness` is (R - B) / (R + G + B) of the photo.
+    """
+    record = {"within_m": SOIL_RIM_M, "index": RED_INDEX}
+    if PAVED not in names or SOIL not in names:
+        return labels, record | {"moved_fraction": 0.0}
+    paved, soil = labels == names.index(PAVED), labels == names.index(SOIL)
+    if not soil.any() or not paved.any():
+        return labels, record | {"moved_fraction": 0.0}
+    smooth = ndimage.uniform_filter(redness, 3)
+    far = ndimage.distance_transform_edt(~soil) * cell_m
+    rim = paved & (far <= SOIL_RIM_M)
+    beyond = paved & ~rim
+    earth = float(np.median(smooth[soil]))
+    middle = (earth + float(np.median(smooth[beyond if beyond.any() else paved]))) / 2
+    if middle >= earth:
+        return labels, record | {"moved_fraction": 0.0, "reason": "the earth is no redder than the paving"}
+    # Only rim that joins the earth through earth-coloured ground, not a path of that colour near by.
+    grown = ndimage.binary_propagation(soil, mask=soil | (rim & (smooth > middle)))
+    moved = grown & paved
+    labels = labels.copy()
+    labels[moved] = names.index(SOIL)
+    return labels, record | {"threshold": middle, "moved_fraction": float(moved.mean())}
 
 
 def without_islands(labels: np.ndarray, cell_m: float) -> tuple[np.ndarray, float]:

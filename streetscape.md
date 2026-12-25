@@ -271,3 +271,7 @@ tags their actors `EnvGenProcedural` and `EnvGenOrigin_rule` or `EnvGenOrigin_in
 Through roads from OpenStreetMap (trunk to tertiary, two-way) get a double yellow centre line and a solid white
 line 0.3 m inside each edge, open wherever another road joins. That a given road is painted is inferred from its
 class, not seen; the sizes are MUTCD priors.
+
+Under the `rule` dressing, streets (trunk to residential) within 80 m of a building get a concrete curb where their
+paving meets grass, looked for up to 3.5 m past the mapped width and smoothed to a line. Curbs stop at drives, paths
+and side roads. That a street is curbed is a prior; where its edge lies is read from the ground classes.
