@@ -927,6 +927,48 @@ namespace
 		return Texture;
 	}
 
+	/**
+	 * Writes which cells lie in a wood into the growth map's alpha. The other channels mark it only by their values
+	 * together, and a lawn blending into a bare spot passes through the same values: told apart cell by cell, before
+	 * anything is blended, the two cannot be confused.
+	 */
+	void MarkWoods(TArray64<uint8>& Bgra, int32 Width, int32 Height)
+	{
+		constexpr int32 Block = 8;
+		const int32 Across = FMath::DivideAndRoundUp(Width, Block), Down = FMath::DivideAndRoundUp(Height, Block);
+		TArray<int32> Shaded;
+		Shaded.SetNumZeroed(Across * Down);
+		// Sward in a wood's shade is kept at a height below any open turf's.
+		const auto IsShade = [&](int64 At) { return Bgra[At] >= 60 && Bgra[At] <= 104 && Bgra[At + 2] > 200; };
+		for (int64 Cell = 0; Cell < int64(Width) * Height; ++Cell)
+		{
+			Shaded[int32(Cell / Width) / Block * Across + int32(Cell % Width) / Block] += IsShade(Cell * 4);
+		}
+		for (int32 Y = 0; Y < Height; ++Y)
+		{
+			for (int32 X = 0; X < Width; ++X)
+			{
+				const int64 At = (int64(Y) * Width + X) * 4;
+				bool bWood = IsShade(At);
+				if (!bWood && Bgra[At] < 5 && Bgra[At + 1] < 5)
+				{
+					// Bare of grass and not trodden: leaf litter if there is shaded sward about, otherwise paving.
+					int32 About = 0;
+					for (int32 Dy = -1; Dy <= 1; ++Dy)
+					{
+						for (int32 Dx = -1; Dx <= 1; ++Dx)
+						{
+							const int32 Bx = X / Block + Dx, By = Y / Block + Dy;
+							About += Bx >= 0 && By >= 0 && Bx < Across && By < Down ? Shaded[By * Across + Bx] : 0;
+						}
+					}
+					bWood = About > Block;
+				}
+				Bgra[At + 3] = bWood ? 255 : 0;
+			}
+		}
+	}
+
 	UTexture2D* MakeRootBoundary(UTexture2D* Masks, UTexture2D* Colour, TArray<UPackage*>& Packages)
 	{
 		const int32 Width = int32(Masks->Source.GetSizeX()), Height = int32(Masks->Source.GetSizeY());
@@ -3156,6 +3198,9 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 						Input.InputName = Pair.Key;
 						Input.Input.Connect(0, Pair.Value);
 					}
+					FCustomInput& WoodsInput = Litter->Inputs.AddDefaulted_GetRef();
+					WoodsInput.InputName = TEXT("Woods");
+					WoodsInput.Input.Connect(4, Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, Y - 750));
 					Litter->Code = FString(EnvGenWoodFloor) + TEXT(R"(float luma=dot(Pattern,float3(0.3,0.6,0.1));
 // Last year's leaves, scanned: damp and dark in one place, dry and pale in the next.
 float3 leaf=lerp(Leaves,LeavesTurned,turn);
@@ -3165,7 +3210,7 @@ leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.38,0.84,smoothstep(0.2
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
 // not the bright green of a lawn in the sun.
-float shaded=(1-smoothstep(0.40,0.45,Growth.b))*(1-wood);
+float shaded=smoothstep(0.3,0.8,Woods)*(1-wood);
 float lawnLuma=dot(Lawn,float3(0.3,0.6,0.1));
 float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.2);
 return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
@@ -3388,6 +3433,9 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 					FCustomInput& TileInput = Support->Inputs.AddDefaulted_GetRef();
 					TileInput.InputName = TEXT("Tile");
 					TileInput.Input.Connect(0, TileCoords);
+					FCustomInput& WoodsInput = Support->Inputs.AddDefaulted_GetRef();
+					WoodsInput.InputName = TEXT("Woods");
+					WoodsInput.Input.Connect(4, GrowthAt);
 					Support->Code = FString::Printf(TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
 #define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
 float2 m=Tile*%.6f+%.1f;
@@ -3398,8 +3446,7 @@ float patch=a*0.55+b*0.45;
 %s)"), Manifest.TileSizeCm / 100, 13.7 * Index, Manifest.Turf.Varieties[Index].Name == FName(TEXT("litter"))
 						? TEXT("return max(0.33*smoothstep(0.25,0.75,patch)*smoothstep(0.30,0.80,Growth.g)*step(0.999,Growth.r),(0.35+0.65*smoothstep(0.25,0.65,patch))*(1-smoothstep(0.02,0.10,Growth.b))*(1-smoothstep(0.3,0.8,Growth.g)));")
 						: OnWoodFloor(Manifest.Turf.Varieties[Index].Name)
-							// Shade is marked by a sward height below any open turf's; bare trodden earth has none either, but is not shade.
-							? *FString::Printf(TEXT("float shade=(1-smoothstep(0.40,0.45,Growth.b))*(1-step(Growth.b,0.10)*smoothstep(0.3,0.8,Growth.g)); return shade*%s;"),
+							? *FString::Printf(TEXT("float shade=smoothstep(0.4,0.9,Woods); return shade*%s;"),
 								Manifest.Turf.Varieties[Index].Name == FName(TEXT("fern")) ? TEXT("smoothstep(0.52,0.70,patch)")
 								: Manifest.Turf.Varieties[Index].Name == FName(TEXT("branch")) ? TEXT("(0.35+0.65*patch)") : TEXT("(0.15+0.85*smoothstep(0.32,0.66,patch))"))
 						: TEXT("return (0.06+0.94*smoothstep(0.52,0.68,patch))*step(0.999,Growth.r);"));
@@ -4703,6 +4750,7 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 			UE_LOG(LogEnvGen, Error, TEXT("cannot decode %s"), *Manifest.Turf.GrowthFile);
 			return false;
 		}
+		MarkWoods(Bytes, Width, Height);
 		Growth = MakeTexture(TEXT("T_TurfGrowth"), Width, Height, TSF_BGRA8, Bytes.GetData(), false, State->Packages, TC_VectorDisplacementmap);
 		// Grass maps need the full control before pixel streaming demand exists.
 		Growth->NeverStream = true;
