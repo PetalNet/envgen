@@ -35,3 +35,14 @@ def test_no_shader_reuses_the_name_of_the_shared_wear_functions():
     clashes = [(path.name, line.strip()) for path in SOURCE.rglob("*.cpp")
                for line in path.read_text(encoding="utf-8").splitlines() if re.search(r"\bwear\s*=[^=]", line)]
     assert clashes == []
+
+
+def test_no_raw_string_is_longer_than_the_compiler_takes():
+    """MSVC cuts off a wide raw string past 16380 bytes (C2026); a longer one is written as two side by side."""
+    source = SOURCE
+    seen = 0
+    for path in [*source.rglob("*.cpp"), *source.rglob("*.h")]:
+        for _, body in re.findall(r'R"(\w*)\((.*?)\)\1"', path.read_text(encoding="utf-8"), re.S):
+            seen += 1
+            assert len(body) < 8000, f"{path.name}: a raw string of {len(body)} characters; split it"
+    assert seen

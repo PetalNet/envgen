@@ -68,6 +68,7 @@ float Dent(float2 p, float share, float pixel) {
  float gone=smoothstep(0.50,0.62,Ragged(p,share));
  // Crazed plates have rocked and settled, each a little differently.
  return max(max(hole.x,gone*0.022),crack.x*0.012*(1.0-0.75*crack.z))+0.004*age*VN(p/0.8+19.0); }
+)HLSL") TEXT(R"HLSL(
 float3 Paving(float3 grey, float2 p, float share, float pixel) {
  float2 hole=Hole(p); float age=Age(p), craze=Craze(p,age,hole.y); float3 cracks=Cracks(p,age,craze,pixel);
  float fine=saturate(0.008/max(pixel,0.0005)), grit=lerp(0.5,VN(p/0.011)*0.6+VN(p/0.027+4.0)*0.4,fine);
