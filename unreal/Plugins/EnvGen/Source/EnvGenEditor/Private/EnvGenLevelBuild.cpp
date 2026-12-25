@@ -1057,13 +1057,22 @@ namespace
 		// Close colour stays registered with the scan normal and relief. Offset cells hide distant repeats.
 		// A scan's own broad light and dark patches would come round again every repeat and read as ripples, so
 		// they are divided out: its last mip is its mean, four before that its patches. Counted from the end,
-		// because only the small mips are sure to be loaded.
+		// because only the small mips are sure to be loaded. Brightness only: block compression tints mips that small,
+		// so the scan's hue is instead drawn most of the way to its mean, which takes its own coloured patches with it.
 		Bomb->Code = TEXT(R"(
 float2 dx=ddx(UV), dy=ddy(UV);
 uint wide,high,levels; Scan.GetDimensions(0,wide,high,levels);
 float last=float(levels)-1;
 float3 mean=Texture2DSampleLevel(Scan,ScanSampler,UV,last).rgb;
-#define EVEN(p) (Texture2DSampleGrad(Scan,ScanSampler,p,dx,dy).rgb*mean/max(Texture2DSampleLevel(Scan,ScanSampler,p,max(last-4,0)).rgb,0.002))
+#define LUM(c) max(dot(c,float3(0.2126,0.7152,0.0722)),0.002)
+struct Evener {
+ float3 at(float3 c, float3 patches, float3 mean) {
+  c*=LUM(mean)/LUM(patches);
+  return lerp(c,mean*LUM(c)/LUM(mean),0.6);
+ }
+};
+Evener evener;
+#define EVEN(p) evener.at(Texture2DSampleGrad(Scan,ScanSampler,p,dx,dy).rgb,Texture2DSampleLevel(Scan,ScanSampler,p,max(last-4,0)).rgb,mean)
 float blend=smoothstep(1500,3000,distance(Here,Eye));
 [branch] if(blend<=0) return EVEN(UV);
 float2 skew = float2(UV.x + UV.y*0.57735027, UV.y*1.15470054);
@@ -1081,6 +1090,7 @@ float3 varied=EVEN(UV+ha)*w.x
 [branch] if(blend>=1) return varied;
 return lerp(EVEN(UV),varied,blend);
 #undef EVEN
+#undef LUM
 )");
 		return Bomb;
 	}
