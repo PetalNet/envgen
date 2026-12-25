@@ -158,6 +158,32 @@
 					"bytes": 2877358
 				}
 			}
+		},
+		"leaves": {
+			"asset": "winter_leaves",
+			"size_cm": 200,
+			"maps": {
+				"base_colour": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/winter_leaves/winter_leaves_diff_4k.jpg",
+					"md5": "96d3da774b0fb0a38b7e6fc9f79ae7a8",
+					"bytes": 11931648
+				},
+				"normal": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/winter_leaves/winter_leaves_nor_gl_4k.jpg",
+					"md5": "7382c28b814cb41ed4a48fcbbe5eeddc",
+					"bytes": 20628792
+				},
+				"roughness": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/winter_leaves/winter_leaves_rough_4k.jpg",
+					"md5": "cd11afa0b46d34e7435b3041fda60269",
+					"bytes": 10982183
+				},
+				"height": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/winter_leaves/winter_leaves_disp_4k.jpg",
+					"md5": "b972dfc2de3bf833b6cf471403eae34c",
+					"bytes": 6877116
+				}
+			}
 		}
 	},
 	"note": "size_cm is the ground each scan covers, from the asset's published dimensions, so one repeat is that long",

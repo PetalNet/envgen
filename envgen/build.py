@@ -60,7 +60,7 @@ from .site import (
 
 # Part of every stage key. Bump it by hand when a code change alters a stage's output for the same
 # inputs (frame.py and the resampling included); nothing detects that automatically.
-PIPELINE_VERSION = 21
+PIPELINE_VERSION = 22
 
 GROWTH_CONTROL_FILES = (
     "turf_growth.png", "turf_condition.png", "turf_colour_condition.png", "turf_near_condition.png",
@@ -391,8 +391,11 @@ def build_trees(
     overlaps = trees.crowns_overlapping_buildings(records, footprints or [], tile.centre)
     report["not_trees"]["crown_overlaps_buildings"] = sum(overlaps)
     records = [tree for tree, overlap in zip(records, overlaps, strict=True) if not overlap]
+    # Young growth stands where the canopy is a wood's, not a lone tree's or a roof's.
+    young = trees.understory(turf.woodland(np.where(vegetated, height, 0), lidar.CELL_M), lidar.CELL_M, tile.size_m, site.seed)
     (out / "trees.json").write_text(
-        json.dumps({"columns": trees.COLUMNS, "trees": [[tree[name] for name in trees.COLUMNS] for tree in records]})
+        json.dumps({"columns": trees.COLUMNS, "trees": [[tree[name] for name in trees.COLUMNS] for tree in records],
+                    "understory": young})
     )
     count = lambda field: {
         str(value): sum(tree[field] == value for tree in records) for value in sorted({tree[field] for tree in records}, key=str)
@@ -414,6 +417,7 @@ def build_trees(
         "files": ["trees.json"],
         "file": "trees.json",
         "count": len(records),
+        "understory": len(young),
         "by_source": count("source"),
         "by_kind": count("kind"),
         "by_kind_from": count("kind_from"),

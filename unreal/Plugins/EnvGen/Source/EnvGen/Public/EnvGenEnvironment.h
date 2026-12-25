@@ -159,10 +159,15 @@ private:
 	void ReadConditionsFile();
 	void ReadControlPort();
 	void RefreshShadows(float DeltaSeconds);
+	/** Opens the camera up under trees or a roof, by how much of the sky overhead is shut out. */
+	void OpenInShade(float DeltaSeconds);
 
 	/** Where the viewer was when shadows were last drawn afresh, and the seconds until they are due again. */
 	FVector ShadowsFrom = FVector(UE_BIG_NUMBER);
 	float ShadowsDue = 0, ShadowsDueAgain = 0;
+	/** Exposure for open ground and how far it may open, as last set; and the share of the sky shut out above the camera. */
+	double OpenGroundEv = 0, ShadeAllowed = 0;
+	float SkyShut = 0, SkyShutNow = 0, SkyCheckDue = 0;
 	bool bSunNudged = false;
 
 	/** Listens on this machine only for conditions sent as text, when the game is started with -EnvGenControl=PORT. */

@@ -50,6 +50,8 @@ namespace
 	constexpr double MoonLux = 0.25;
 	constexpr double NightUnderStops = 3.5;
 	constexpr double ShadeStops = 0.7;
+	// Under a closed canopy there is a twentieth of the light or less. A camera there opens up to this many stops.
+	constexpr double DeepShadeStops = 2.8;
 
 	double AirMass(double ElevationDeg)
 	{
@@ -259,7 +261,9 @@ void AEnvGenEnvironment::Apply()
 			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
 			// In shade the camera may open up to this far below the open-ground exposure, as the build allows.
 			// Not at night, which is meant to stay dark.
-			Post->Settings.AutoExposureMinBrightness = float(Ev - ShadeStops * (1.0 - Dim));
+			OpenGroundEv = Ev;
+			ShadeAllowed = 1.0 - Dim;
+			Post->Settings.AutoExposureMinBrightness = float(Ev - FMath::Lerp(ShadeStops, DeepShadeStops, double(SkyShut)) * ShadeAllowed);
 			Post->Settings.AutoExposureMaxBrightness = float(Ev);
 		}
 	}
@@ -606,10 +610,49 @@ void AEnvGenEnvironment::RefreshShadows(float DeltaSeconds)
 	}
 }
 
+void AEnvGenEnvironment::OpenInShade(float DeltaSeconds)
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (!bExposureFollowsLight || ShadeAllowed <= 0 || !Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	SkyCheckDue -= DeltaSeconds;
+	if (SkyCheckDue <= 0)
+	{
+		SkyCheckDue = 0.2f;
+		FCollisionQueryParams Query;
+		Query.AddIgnoredActor(Player->GetPawn());
+		const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+		int32 Shut = 0;
+		constexpr int32 Looks = 13;
+		for (int32 Look = 0; Look < Looks; ++Look)
+		{
+			// Straight up, then six ways leaning a little and six leaning more.
+			const double Lean = Look == 0 ? 0.0 : Look <= 6 ? 25.0 : 50.0;
+			const FVector Way = FRotator(90.0 - Lean, 60.0 * Look + (Look > 6 ? 30.0 : 0.0), 0).Vector();
+			FHitResult Hit;
+			Shut += GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Way * 6000.0, ECC_Visibility, Query);
+		}
+		// A lone tree shuts out part of the sky and the light still comes in from the side.
+		SkyShutNow = FMath::SmoothStep(0.45f, 1.0f, float(Shut) / Looks);
+	}
+	const float Before = SkyShut;
+	SkyShut = FMath::FInterpTo(SkyShut, SkyShutNow, DeltaSeconds, 1.5f);
+	if (SkyShut != Before)
+	{
+		if (APostProcessVolume* Post = FirstActor<APostProcessVolume>(GetWorld()))
+		{
+			Post->Settings.AutoExposureMinBrightness = float(OpenGroundEv - FMath::Lerp(ShadeStops, DeepShadeStops, double(SkyShut)) * ShadeAllowed);
+		}
+	}
+}
+
 void AEnvGenEnvironment::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	RefreshShadows(DeltaSeconds);
+	OpenInShade(DeltaSeconds);
 	const float Before = StandingWater;
 	const float Full = FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f);
 	StandingWater = StandingWater < Full ? FMath::Min(Full, StandingWater + DeltaSeconds * Conditions.Rain / FMath::Max(FillSeconds, 0.01f))

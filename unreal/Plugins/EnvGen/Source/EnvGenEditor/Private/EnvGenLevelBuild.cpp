@@ -1685,6 +1685,23 @@ return UV+((float2(a,b)-0.5)*0.11+(float2(c,d)-0.5)*0.17)/%.6f;)"), Manifest.Til
 	}
 
 	/** A tuft of tapered, leaning blades, base at the origin, as geometry so it casts and takes light like turf. */
+	/** Reads the growth map's mark for a wood's floor. Leaves `n` (mottle), `wood`, `leafy` and `turn` for what follows. */
+	const TCHAR* EnvGenWoodFloor = TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+float2 mp=Here.xy/230.0; float2 i=floor(mp), f=frac(mp); f=f*f*(3-2*f);
+float n=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y);
+// Where sward meets litter the line is ragged at the scale of a tuft and of a hand, not the growth map's soft blob.
+float edge=0;
+for(int o=0;o<2;o++){float2 q=Here.xy/(o==0?38.0:11.0); float2 j=floor(q), g=frac(q); g=g*g*(3-2*g);
+  edge+=(lerp(lerp(H(j),H(j+float2(1,0)),g.x),lerp(H(j+float2(0,1)),H(j+float2(1,1)),g.x),g.y)-0.5)*(o==0?0.42:0.22);}
+float wood=1-smoothstep(0.16,0.26,Growth.b+edge*saturate(Growth.b*8)*saturate((0.55-Growth.b)*8));
+// Bare trodden places out in the open carry the same mark but for this.
+float leafy=wood*(1-smoothstep(0.3,0.8,Growth.g));
+// The scan lies one way in one patch and another in the next, cut along ragged edges, so its repeat never shows.
+float2 tp=Here.xy/170.0+3.0; float2 ti=floor(tp), tf=frac(tp); tf=tf*tf*(3-2*tf);
+float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(ti+float2(0,1)),H(ti+float2(1,1)),tf.x),tf.y)+edge*0.4);
+#undef H
+)");
+
 	/** Weeds and fallen leaves: a few flat pieces close to the ground, not blades. */
 	bool LiesFlat(FName Variety)
 	{
@@ -2898,6 +2915,8 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 			UMaterialExpression* SurfaceAlbedo = Albedo;
 			UMaterialExpression* BrokenShare = nullptr;
 			const float RubbleRepeat = float(Manifest.Rubble[0].Scan.SizeCm / QuadCm);
+			const FLayer& Leaves = *Manifest.Rubble.FindByPredicate([](const FLayer& Each) { return Each.Name == FName(TEXT("leaves")); });
+			const float LeavesRepeat = float(Leaves.Scan.SizeCm / QuadCm);
 			if (Layer.Name == PavedLayer)
 			{
 				UMaterialExpressionLandscapeLayerSample* PavedShare = Node<UMaterialExpressionLandscapeLayerSample>(Material, -500, Y + 50);
@@ -2941,23 +2960,17 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 					for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Lawn"), SurfaceAlbedo),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Pattern"), Structure),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Growth"), Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, Y - 600)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Leaves"), Sample(Material, Leaves.Colour, LeavesRepeat, SAMPLERTYPE_Color, Y - 650)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesTurned"), Sample(Material, Leaves.Colour, LeavesRepeat * 1.13f, SAMPLERTYPE_Color, Y - 700, 67.f)),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
 					{
 						FCustomInput& Input = Litter->Inputs.AddDefaulted_GetRef();
 						Input.InputName = Pair.Key;
 						Input.Input.Connect(0, Pair.Value);
 					}
-					Litter->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
-float2 p=Here.xy/230.0; float2 i=floor(p), f=frac(p); f=f*f*(3-2*f);
-float n=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y);
-// Where sward meets litter the line is ragged at the scale of a tuft and of a hand, not the growth map's soft blob.
-float edge=0;
-for(int o=0;o<2;o++){float2 q=Here.xy/(o==0?38.0:11.0); float2 j=floor(q), g=frac(q); g=g*g*(3-2*g);
-  edge+=(lerp(lerp(H(j),H(j+float2(1,0)),g.x),lerp(H(j+float2(0,1)),H(j+float2(1,1)),g.x),g.y)-0.5)*(o==0?0.42:0.22);}
-float wood=1-smoothstep(0.16,0.26,Growth.b+edge*saturate(Growth.b*8)*saturate((0.55-Growth.b)*8));
-#undef H
-float luma=dot(Pattern,float3(0.3,0.6,0.1));
-float3 leaf=lerp(float3(0.060,0.050,0.038),float3(0.090,0.074,0.054),n)*clamp(1+(luma-1)*2.2,0.35,1.6);
+					Litter->Code = FString(EnvGenWoodFloor) + TEXT(R"(float luma=dot(Pattern,float3(0.3,0.6,0.1));
+// Last year's leaves, scanned: damp and dark in one place, dry and pale in the next.
+float3 leaf=lerp(Leaves,LeavesTurned,turn)*lerp(0.62,1.12,n);
 // Out in the open the bare places are trodden earth, not fallen leaves.
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
@@ -2986,6 +2999,24 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 				}
 				FadeNormal->Code = TEXT("return normalize(lerp(Leaf,Scan,FarBlend));");
 				NormalNear = FadeNormal;
+			}
+			if (Layer.Name == GrassLayer && Growth)
+			{
+				UMaterialExpressionCustom* Curled = Node<UMaterialExpressionCustom>(Material, 0, Y + 650);
+				Curled->OutputType = CMOT_Float3;
+				Curled->Inputs.Empty();
+				for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Lawn"), NormalNear),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Leaf"), Sample(Material, Leaves.Normal, LeavesRepeat, SAMPLERTYPE_Normal, Y + 650)),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Growth"), Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, Y + 700)),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
+				{
+					FCustomInput& Input = Curled->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Pair.Key;
+					Input.Input.Connect(0, Pair.Value);
+				}
+				// Where the colour is the turned scan this tilt is not its own, so it is held back there.
+				Curled->Code = FString(EnvGenWoodFloor) + TEXT("return normalize(lerp(Lawn,float3(Leaf.xy*lerp(1.3,0.5,turn),Leaf.z),leafy));");
+				NormalNear = Curled;
 			}
 			if (BrokenShare)
 			{
@@ -3175,7 +3206,7 @@ float a; VN(m/2.3,a); float b; VN(m/9.0+7.0,b);
 #undef H
 float patch=a*0.55+b*0.45;
 %s)"), Manifest.TileSizeCm / 100, 13.7 * Index, Manifest.Turf.Varieties[Index].Name == FName(TEXT("litter"))
-						? TEXT("return smoothstep(0.25,0.75,patch)*max(smoothstep(0.30,0.80,Growth.g)*step(0.999,Growth.r),1-smoothstep(0.02,0.10,Growth.b));")
+						? TEXT("return max(0.33*smoothstep(0.25,0.75,patch)*smoothstep(0.30,0.80,Growth.g)*step(0.999,Growth.r),(0.35+0.65*smoothstep(0.25,0.65,patch))*(1-smoothstep(0.02,0.10,Growth.b))*(1-smoothstep(0.3,0.8,Growth.g)));")
 						: TEXT("return (0.06+0.94*smoothstep(0.52,0.68,patch))*step(0.999,Growth.r);"));
 				}
 				if (Manifest.Turf.Varieties[Index].Name == FName(TEXT("near")) && RootFallback)
@@ -3303,6 +3334,15 @@ float patch=a*0.55+b*0.45;
 			ShapeInput(TEXT("PavedHeight"), Paved ? Height(*Paved, 1350) : Fixed(0.5f), Paved ? 1 : 0);
 			ShapeInput(TEXT("SoilHeight"), Soil ? Height(*Soil, 1400) : Fixed(0.5f), Soil ? 1 : 0);
 			ShapeInput(TEXT("StoneHeight"), Height(Manifest.Rubble[0], 1450), 1);
+			if (Growth)
+			{
+				const FLayer& Leaves = *Manifest.Rubble.FindByPredicate([](const FLayer& Each) { return Each.Name == FName(TEXT("leaves")); });
+				ShapeInput(TEXT("LeafHeight"), Height(Leaves, 1475), 1);
+				UMaterialExpressionTextureSample* GrowthHere = Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, 1480);
+				GrowthHere->MipValueMode = TMVM_MipLevel;
+				GrowthHere->ConstMipValue = 0;
+				ShapeInput(TEXT("Growth"), GrowthHere);
+			}
 			if (StreetscapeMask)
 			{
 				UMaterialExpressionTextureSample* Clear = Sample(Material, StreetscapeMask, Quads, SAMPLERTYPE_LinearGrayscale, 1500);
@@ -3334,6 +3374,12 @@ float basin=%s, earth=%s<0.5?0.0:(PavedShare>0.45?wear.Broken(p,PavedShare)*0.5:
 rise-=dried*0.9;
 [branch] if (earth>0.05) rise+=earth*wear.Pressed(Tracks,TracksSampler,Here.xy-float2(TracksX,TracksY));
 )"), StreetscapeMask ? TEXT("Clear") : TEXT("1"), Manifest.Basins ? *FString::Printf(TEXT("Basin*%.4f"), Manifest.BasinsFullCm) : TEXT("0.0"), StreetscapeMask ? TEXT("Clear") : TEXT("1"));
+			if (Growth)
+			{
+				// Leaves lie a few deep on a wood's floor: curled edges stand up, and there are gaps between them.
+				Shape->Code += FString(TEXT("[branch] if (PavedShare+SoilShare<0.3")) + (StreetscapeMask ? TEXT(" && Clear>0.5") : TEXT("")) + TEXT(") {\n") + EnvGenWoodFloor
+					+ TEXT("rise+=leafy*(LeafHeight-0.45)*4.0*lerp(1.0,0.4,turn); }\n");
+			}
 			if (!bGeometry)
 			{
 				Shape->Desc = EnvGenLowDesc();
@@ -3552,7 +3598,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNorm
 	}
 
 	/** The inventory the pipeline wrote: a table with named columns. */
-	bool LoadTrees(const FString& Path, TArray<FTree>& Out, FString& Error)
+	bool LoadTrees(const FString& Path, TArray<FTree>& Out, TArray<FTree>& Understory, FString& Error)
 	{
 		FString Text;
 		TSharedPtr<FJsonObject> Root;
@@ -3592,6 +3638,26 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNorm
 			Tree.CrownRatio = Number(TEXT("crown_ratio"));
 			Tree.YawDeg = Number(TEXT("yaw_deg"));
 			Tree.Kind = FName(*Row[Column[TEXT("kind")]]->AsString());
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Young = nullptr;
+		if (Root->TryGetArrayField(TEXT("understory"), Young))
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Young)
+			{
+				const TArray<TSharedPtr<FJsonValue>>& Row = Value->AsArray();
+				if (Row.Num() != 5)
+				{
+					Error = TEXT("an understory plant is not five numbers");
+					return false;
+				}
+				FTree& Plant = Understory.AddDefaulted_GetRef();
+				Plant.EastM = Row[0]->AsNumber();
+				Plant.NorthM = Row[1]->AsNumber();
+				Plant.HeightM = Row[2]->AsNumber();
+				Plant.CrownRadiusM = Row[3]->AsNumber();
+				Plant.YawDeg = Row[4]->AsNumber();
+				Plant.Kind = TEXT("broadleaf");
+			}
 		}
 		return true;
 	}
@@ -4144,7 +4210,7 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		return false;
 	}
 
-	for (const TCHAR* Name : {TEXT("rubble"), TEXT("cement"), TEXT("stones")}) Manifest.Rubble.AddDefaulted_GetRef().Name = Name;
+	for (const TCHAR* Name : {TEXT("rubble"), TEXT("cement"), TEXT("stones"), TEXT("leaves")}) Manifest.Rubble.AddDefaulted_GetRef().Name = Name;
 	// A road through a wood is paved though none of the ground is: its mesh still wants the asphalt scan.
 	if (!Manifest.Layers.ContainsByPredicate([](const FLayer& Layer) { return Layer.Name == PavedLayer; }))
 	{
@@ -4156,12 +4222,13 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		return false;
 	}
 	TArray<FTreeMesh> TreeMeshes;
+	TArray<FTree> Understory;
 	if (!Manifest.BuildingsFile.IsEmpty() && !LoadBuildings(Manifest.Directory / Manifest.BuildingsFile, State->Buildings, Error))
 	{
 		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
 		return false;
 	}
-	if (!Manifest.TreesFile.IsEmpty() && (!LoadTrees(Manifest.Directory / Manifest.TreesFile, State->Trees, Error) || !LoadTreeMeshes(MaterialsDirectory, TreeMeshes, Error)))
+	if (!Manifest.TreesFile.IsEmpty() && (!LoadTrees(Manifest.Directory / Manifest.TreesFile, State->Trees, Understory, Error) || !LoadTreeMeshes(MaterialsDirectory, TreeMeshes, Error)))
 	{
 		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
 		return false;
@@ -4567,6 +4634,23 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	if (!State->Trees.IsEmpty())
 	{
 		State->TreeActor = AddTrees(State->World, Manifest, State->HeightBytes, State->Trees, TreeMeshes, State->TreesPlaced);
+	}
+	if (StreetscapeMaskWidth > 0)
+	{
+		// Nothing grows up through a road. The mask runs east by row and north by column.
+		Understory.RemoveAll([&](const FTree& Plant)
+		{
+			const int32 Row = FMath::Clamp(int32((Plant.EastM * 100 / Manifest.TileSizeCm + 0.5) * StreetscapeMaskHeight), 0, StreetscapeMaskHeight - 1);
+			const int32 Across = FMath::Clamp(int32((Plant.NorthM * 100 / Manifest.TileSizeCm + 0.5) * StreetscapeMaskWidth), 0, StreetscapeMaskWidth - 1);
+			return StreetscapeMaskBytes[int64(Row) * StreetscapeMaskWidth + Across] < 128;
+		});
+	}
+	if (!Understory.IsEmpty())
+	{
+		int32 Placed = 0;
+		AActor* Young = AddTrees(State->World, Manifest, State->HeightBytes, Understory, TreeMeshes, Placed);
+		Young->SetActorLabel(TEXT("EnvGenUnderstory"));
+		UE_LOG(LogEnvGen, Display, TEXT("understory: %d plants"), Placed);
 	}
 	if (!State->ContextGeometry.Trees.IsEmpty())
 	{

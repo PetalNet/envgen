@@ -354,7 +354,7 @@ def describe() -> dict:
                 "name": "litter", "blades": 6, "radius_cm": 24.0, "height_cm": [2.0, 5.0],
                 "height_source": "prior: fallen leaves and twigs lying on the sward, under trees and along edges",
                 "blade_width_cm": [2.5, 6.0], "leaf_area_index": 0.06,
-                "density_per_100m2": 260.0, "scale": [0.7, 1.0], "start_cull_cm": 1000,
+                "density_per_100m2": 780.0, "scale": [0.7, 1.0], "start_cull_cm": 1000,
                 "end_cull_cm": 3500, "appear_cm": [0, 0], "casts_shadow": False,
             },
         ],
