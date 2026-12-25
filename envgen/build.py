@@ -2384,7 +2384,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
                 {name: sha256_file(out / description["file"]) if description else None
                  for name, description in (("buildings", housing), ("trees", inventory))},
                 classes.get("albedo"), covering["cutoff_m"] if covering else None, site.imagery.bands,
-                context_geometry.SETTINGS,
+                context_geometry.SETTINGS, site.seed,
             ),
             lambda: context_geometry.build(site, sources, context, housing, inventory, classes, out,
                                            cutoff_m=covering["cutoff_m"] if covering else None),
