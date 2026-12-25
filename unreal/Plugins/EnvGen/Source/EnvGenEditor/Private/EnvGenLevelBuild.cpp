@@ -234,6 +234,8 @@ namespace
 		// From the species' inventory records; without them the trunk and crown have no collision.
 		double TrunkDiameterM = 0, CrownRatio = 0, VisualCrownScale = 1;
 		FName Kind;
+		// Where the pipeline already stood it on ground other than the tile's.
+		TOptional<double> FootCm;
 	};
 
 	/** One building of the inventory: its footprint rings in metres from the tile centre, and what the pipeline measured. */
@@ -3207,12 +3209,12 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 	 * Stand every tree of the inventory on the surface, at its measured height and crown width. Each takes the mesh
 	 * of its kind selected among similarly sized meshes. The meshes are instanced, cast shadows, and carry the tree
 	 * stencil. Collision is separate and unseen: a cylinder for the trunk and one bounding the crown, sized from
-	 * the species' inventory records.
+	 * the species' inventory records. Distant trees, beyond the tile, are scenery: no shadows and no collision.
 	 */
-	AActor* AddTrees(UWorld* World, const FManifest& Manifest, const TArray64<uint8>& HeightBytes, const TArray<FTree>& Trees, TArray<FTreeMesh>& Meshes, int32& Placed)
+	AActor* AddTrees(UWorld* World, const FManifest& Manifest, const TArray64<uint8>& HeightBytes, const TArray<FTree>& Trees, TArray<FTreeMesh>& Meshes, int32& Placed, bool bDistant = false)
 	{
 		AActor* Actor = World->SpawnActor<AActor>();
-		Actor->SetActorLabel(TEXT("EnvGenTrees"));
+		Actor->SetActorLabel(bDistant ? TEXT("EnvGenContextTrees") : TEXT("EnvGenTrees"));
 		Actor->Tags.Add(EnvGenStandingTag());
 		USceneComponent* Root = NewObject<USceneComponent>(Actor, TEXT("Root"));
 		Root->SetMobility(EComponentMobility::Static);
@@ -3233,6 +3235,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 			Mesh.Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Mesh.Instances->SetRenderCustomDepth(true);
 			Mesh.Instances->SetCustomDepthStencilValue(Stencil);
+			Mesh.Instances->SetCastShadow(!bDistant);
 			Actor->AddInstanceComponent(Mesh.Instances);
 			Mesh.Instances->RegisterComponent();
 			if (Mesh.Kind == FName(TEXT("broadleaf")))
@@ -3285,7 +3288,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 			}
 			FRandomStream Choice(FMath::FloorToInt(Tree.YawDeg * 1000000));
 			FTreeMesh* Best = Candidates[Choice.RandRange(0, Candidates.Num() - 1)];
-			const FVector Foot(Tree.NorthM * 100, Tree.EastM * 100, SurfaceZ(Manifest.Tile, HeightBytes, Tree.NorthM * 100, Tree.EastM * 100));
+			const FVector Foot(Tree.NorthM * 100, Tree.EastM * 100, Tree.FootCm.IsSet() ? Tree.FootCm.GetValue() : SurfaceZ(Manifest.Tile, HeightBytes, Tree.NorthM * 100, Tree.EastM * 100));
 			const double Wide = Tree.CrownRadiusM * 100 / Best->RadiusCm, Tall = Tree.HeightM * 100 / Best->HeightCm;
 			const FBoxSphereBounds Bounds = Best->Asset->GetBounds();
 			const FVector Origin = Foot - FVector(0, 0, (Bounds.Origin.Z - Bounds.BoxExtent.Z) * Tall);
@@ -4080,6 +4083,33 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	if (!State->Trees.IsEmpty())
 	{
 		State->TreeActor = AddTrees(State->World, Manifest, State->HeightBytes, State->Trees, TreeMeshes, State->TreesPlaced);
+	}
+	if (!State->ContextGeometry.Trees.IsEmpty())
+	{
+		if (TreeMeshes.IsEmpty() && !LoadTreeMeshes(MaterialsDirectory, TreeMeshes, Error))
+		{
+			UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
+			return false;
+		}
+		TArray<FTree> Distant;
+		for (const FEnvGenContextTree& Tree : State->ContextGeometry.Trees)
+		{
+			FTree& Out = Distant.AddDefaulted_GetRef();
+			Out.EastM = Tree.FootCm.Y / 100;
+			Out.NorthM = Tree.FootCm.X / 100;
+			Out.HeightM = Tree.HeightM;
+			Out.CrownRadiusM = Tree.CrownRadiusM;
+			Out.YawDeg = Tree.YawDeg;
+			Out.Kind = Tree.bConifer ? TEXT("conifer") : TEXT("broadleaf");
+			Out.FootCm = Tree.FootCm.Z;
+		}
+		int32 Placed = 0;
+		AddTrees(State->World, Manifest, State->HeightBytes, Distant, TreeMeshes, Placed, true);
+		if (Placed != Distant.Num())
+		{
+			UE_LOG(LogEnvGen, Error, TEXT("context trees: %d of %d placed"), Placed, Distant.Num());
+			return false;
+		}
 	}
 	if (!State->Buildings.IsEmpty())
 	{

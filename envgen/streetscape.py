@@ -660,8 +660,21 @@ def _prop(f, meshes, priors):
                 # The arch is the dark gap round the tyre; the rim sits a finger's depth inside the tyre wall.
                 wheel("rubber", x, y + side * 0.012, y - side * 0.3, 0.375 + up * 0.25)
                 wheel("rubber", x, y + side * 0.024, y - side * 0.23, 0.335 + up * 0.25)
-                wheel("car_wheel", x, y + side * 0.032, y - side * 0.05, 0.2 + up * 0.15)
-                wheel("rubber", x, y + side * 0.040, y - side * 0.05, 0.05)
+                # An alloy wheel: a bright lip round a dark well, crossed by five spokes that narrow outwards.
+                rim, face = 0.225 + up * 0.15, y + side * 0.036
+                wheel("car_wheel", x, y + side * 0.030, y - side * 0.05, rim)
+                wheel("rubber", x, y + side * 0.032, y - side * 0.05, rim - 0.018)
+                vertices, faces = [], []
+                for k in range(5):
+                    a = math.tau * k / 5 + math.pi / 2
+                    c, d = math.cos(a), math.sin(a)
+                    base = len(vertices)
+                    for r, w in ((0.02, 0.036), (rim - 0.012, 0.022)):
+                        vertices += [t(x + r * c - s * w * d, face, 0.34 + r * d + s * w * c) for s in (-1, 1)]
+                    way = 1 if side > 0 else -1
+                    faces += [(base, base + 1, base + 3)[::way], (base, base + 3, base + 2)[::way]]
+                mesh("car_wheel").add(vertices, faces)
+                wheel("car_wheel", x, y + side * 0.038, y - side * 0.05, 0.05)
         for side in (-1, 1):
             block(paint, (0.86, side * 0.985, 0.99 + up), (0.1, 0.17, 0.11))
         block("plastic_white", (-2.303, 0, 0.52 + up), (0.012, 0.3, 0.15))
@@ -863,7 +876,7 @@ SHADOW_STEP_M = 0.25
 SHADOW_SIDE_M = 1.2
 MIN_POLE_LOT_M2 = 2000.0
 MIN_CLUTTER_LOT_M2 = 1500.0
-DRESSING_VERSION = 10
+DRESSING_VERSION = 11
 
 
 def _shadow_poles(lot, photo, tile, sun):
@@ -1141,7 +1154,7 @@ def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORI
             if all(abs(c) <= half for p in ([f["point"]] if "point" in f else f["points"]) for c in p)]
 
 
-HOME_DRESSING_VERSION = 8
+HOME_DRESSING_VERSION = 9
 # How often a house has each thing. Invented: a share of homes, not a record of any one of them.
 HOME_SHARES = {"mailbox": 0.7, "bins": 0.65, "second_bin": 0.5, "garden": 0.35, "bicycle": 0.12, "car": 0.45}
 ROAD_REACH_M = 45.0

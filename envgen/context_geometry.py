@@ -24,9 +24,10 @@ from shapely.geometry import Point, Polygon
 from . import buildings, frame, surface
 from .acquire import sha256_file
 from .site import Tile
+from .trees import CONIFER, crowns
 
 SETTINGS = {
-    "version": 8,
+    "version": 9,
     "boundary_tolerance_m": frame.BOUNDARY_TOLERANCE_M,
     "canopy_cell_m": 32.0,
     "support_cell_m": 8.0,
@@ -47,6 +48,14 @@ SETTINGS = {
     "canopy_colour": "use the fitted vegetation reflectance curve when available",
     "canopy_shape": "continuous crown tops over support cells; exposed shoulders at two thirds of the adjacent mean height (shape prior)",
     "canopy_height": "conservative (minimum) CHM per support cell",
+    "canopy_share": 0.55,  # the mass stands this share of the canopy height, under the crowns
+    "canopy_where": "only support cells with support all round; single trees and wood edges are trees alone",
+    "tree_cell_m": 2.0,
+    "tree_min_height_m": 3.0,
+    "tree_radius": [1.0, 0.28, 1.5, 8.0],  # crown radius = first + second * height, between the last two (m, prior)
+    "tree_spacing_radii": 2.0,
+    "max_trees": 30000,
+    "tree_from": "canopy tops first, then the rest of the measured cover filled at the spacing its height gives",
     "canopy_base": "a skirt on exposed edges meets the terrain at terrain triangle boundaries",
 }
 
@@ -285,6 +294,63 @@ def _canopy_support(site, sources, exclusion, cutoff):
     return support, heights, transform, report
 
 
+def _trees(site, source, exclusion, cutoff, share_conifer, ground, centre):
+    """Single trees standing in the measured cover: rows of east, north, ground, height, crown radius, conifer, yaw.
+
+    A satellite canopy height model is too smooth to separate the crowns of a wood, so its tops are trees and the
+    cover between them is filled. Where there is cover, and how tall, is measured; which stem stands where is not.
+    """
+    cell = SETTINGS["tree_cell_m"]
+    size, transform = _grid(site, cell)
+    height = np.full((size, size), np.nan, np.float32)
+    with rasterio.open(source["path"]) as src:
+        data = src.read(1, masked=True).astype(np.float32).filled(np.nan)
+        data[data < 0] = np.nan
+        reproject(data, height, src_transform=src.transform, src_crs=src.crs, src_nodata=np.nan,
+                  dst_transform=transform, dst_crs=site.crs, dst_nodata=np.nan, resampling=Resampling.average)
+    height = np.nan_to_num(height)
+    west, south, east, north = site.tile.bounds()
+    keep_out = shapely.union_all([exclusion, shapely.box(west, south, east, north)])
+    out = rasterize([(keep_out, 1)], out_shape=height.shape, transform=transform, all_touched=True).astype(bool)
+    inside = np.arange(size) * cell + cell <= site.context_size_m
+    cover = (height > max(cutoff, SETTINGS["tree_min_height_m"])) & ~out & inside[:, None] & inside[None, :]
+    _, tops = crowns(height, cover, cell)
+    rng = np.random.default_rng(site.seed)
+    rest = np.argwhere(cover)
+    order = [*sorted(((t["row"], t["column"]) for t in tops), key=lambda rc: (-height[rc], rc)),
+             *map(tuple, rest[rng.permutation(len(rest))].tolist())]
+    base, slope, least, most = SETTINGS["tree_radius"]
+    spread = 1.0
+    while True:
+        free, placed = cover.copy(), []
+        for r, c in order:
+            if not free[r, c]:
+                continue
+            radius = min(max(base + slope * float(height[r, c]), least), most) * spread
+            placed.append((r, c, radius))
+            reach = SETTINGS["tree_spacing_radii"] * radius / cell
+            n = math.ceil(reach)
+            r0, c0 = max(r - n, 0), max(c - n, 0)
+            y, x = np.ogrid[r0 - r:min(r + n + 1, size) - r, c0 - c:min(c + n + 1, size) - c]
+            free[r0:r + n + 1, c0:c + n + 1] &= y * y + x * x >= reach * reach
+        if len(placed) <= SETTINGS["max_trees"]:
+            break
+        # Too many to draw: fewer, broader trees over the same cover.
+        spread *= max(math.sqrt(len(placed) / SETTINGS["max_trees"]), 1.05)
+    if not placed:
+        return []
+    rows, cols, radii = (np.array(v) for v in zip(*placed, strict=True))
+    # Off the lattice, still inside its own cell.
+    xy = np.column_stack((transform.c + (cols + rng.uniform(0.1, 0.9, len(cols))) * cell,
+                          transform.f - (rows + rng.uniform(0.1, 0.9, len(rows))) * cell)) - centre
+    foot = ground.sample(xy)
+    tall = height[rows, cols]
+    conifer = rng.random(len(rows)) < share_conifer
+    vary, yaw = rng.uniform(0.85, 1.2, len(rows)), rng.uniform(0, 360, len(rows))
+    return [[round(float(v), 3) for v in row[:5]] + [int(row[5]), round(float(row[6]), 3)]
+            for row in zip(xy[:, 0], xy[:, 1], foot, tall, radii * vary, conifer, yaw, strict=True)]
+
+
 def _corner_rise(support, heights):
     """Keep even an isolated crown broad at the shoulder, instead of tapering its entire height to a point."""
     padded = np.pad(np.where(support, heights, np.nan), 1, constant_values=np.nan)
@@ -372,6 +438,13 @@ def validate(payload):
             raise ValueError("context geometry exceeds triangle cap")
     if payload["counts"]["batches"] != len(payload["meshes"]) or payload["counts"]["triangles"] != total:
         raise ValueError("context geometry count mismatch")
+    trees = np.asarray(payload["trees"], dtype=float).reshape(-1, 7)
+    if payload["counts"]["trees"] != len(trees) or len(trees) > SETTINGS["max_trees"]:
+        raise ValueError("context tree count mismatch")
+    if (not np.isfinite(trees).all() or np.any(trees[:, 3:5] <= 0) or not np.isin(trees[:, 5], (0, 1)).all()
+        or np.any(trees[:, :2] < bounds[:2]) or np.any(trees[:, :2] > bounds[2:])
+        or np.any(np.all(np.abs(trees[:, :2]) < payload["primary_half_m"], axis=1))):
+        raise ValueError("invalid context tree")
     probes = np.asarray(payload["ground_probes"], dtype=float).reshape(-1, 3)
     if len(probes) > 64 or not np.isfinite(probes).all():
         raise ValueError("invalid context ground probes")
@@ -433,7 +506,16 @@ def build(site, sources, context, primary_buildings, primary_trees, classes, out
     all_footprints = shapely.union_all([item["polygon"] for item in footprints])
     exclusion = shapely.union_all([crown_exclusion, all_footprints])
     support, heights, transform, canopy = _canopy_support(site, sources, exclusion, cutoff_m)
+    standing = []
     if support is not None:
+        near = _inventory(primary_trees, out)
+        kinds = [row[near["columns"].index("kind")] for row in near.get("trees", [])] if "kind" in near.get("columns", []) else []
+        share = kinds.count(CONIFER) / len(kinds) if kinds else 0.0
+        standing = _trees(site, sources["context_canopy_height"], exclusion, cutoff_m, share, ground, centre)
+        canopy |= {"trees": len(standing), "conifer_share": share, "conifer_share_from": "the primary tile's own trees"}
+        # The trees are the canopy. Deep in a wood a lower mass closes the view between their stems.
+        support = ndimage.binary_erosion(support, np.ones((3, 3)))
+        heights = heights * SETTINGS["canopy_share"]
         block = round(SETTINGS["canopy_cell_m"] / SETTINGS["support_cell_m"])
         rise = _corner_rise(support, heights)
         vegetation_curve = classes.get("albedo", {}).get("curves", {}).get(surface.GRASS)
@@ -462,13 +544,13 @@ def build(site, sources, context, primary_buildings, primary_trees, classes, out
         canopy["represented_area_m2"] = represented
         canopy["omitted_support_area_m2"] = canopy["eligible_support_area_m2"] - represented
     counts = {"buildings": len(report["records"]), "canopy_clusters": len(canopy.get("clusters", [])),
-              "batches": len(meshes.meshes), "triangles": meshes.total}
+              "batches": len(meshes.meshes), "triangles": meshes.total, "trees": len(standing)}
     payload = {"schema_version": 1, "frame": "east_north_up_m",
                "context_heightmap_sha256": sha256_file(out / context["heightmap"]),
                "bounds_enu_m": [-half, -half, half, half], "primary_half_m": site.tile.size_m / 2,
                "counts": counts, "sources": {"buildings": report, "canopy": canopy, "imagery": photo_report},
                "settings": SETTINGS, "ground_probes": [ground.probes[key] for key in sorted(ground.probes)],
-               "meshes": meshes.meshes}
+               "meshes": meshes.meshes, "trees": standing}
     validate(payload)
     (out / "context_geometry.json").write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False))
     return {"files": ["context_geometry.json"], "file": "context_geometry.json", "schema_version": 1, "counts": counts}

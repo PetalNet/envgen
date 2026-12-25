@@ -18,7 +18,7 @@ from . import helpers as h
 
 @pytest.fixture
 def scene(tmp_path):
-    site = SimpleNamespace(tile=Tile(h.WEST - 16, h.SOUTH - 16, 1, 32),
+    site = SimpleNamespace(seed=7, tile=Tile(h.WEST - 16, h.SOUTH - 16, 1, 32),
                            context_size_m=128.0, crs=h.CRS, imagery=SimpleNamespace(bands=None))
     e, n = np.meshgrid(np.arange(-64, 65, 8), np.arange(-64, 65, 8), indexing="ij")
     heights = (32768 + e * 2 + n + (e * n / 8)).astype(np.uint16)
@@ -148,7 +148,17 @@ def test_canopy_extents_respect_road_hole_buildings_primary_crowns_and_nodata(sc
     assert set(cluster["shape"] for cluster in support["clusters"]) == {"canopy-surface"}
     for tri in triangles(payload, "canopy"):
         assert Polygon(tri[:, :2]).intersection(forbidden).area < 1e-7
-    assert all(cluster["height_m"] == 12 for cluster in support["clusters"])
+    # Under the trees the mass stands lower than the canopy.
+    assert all(cluster["height_m"] == pytest.approx(12 * cg.SETTINGS["canopy_share"]) for cluster in support["clusters"])
+    # The trees themselves stand on measured cover only: not on the road, the clearing, a roof, another crown or the tile.
+    stands = np.asarray(payload["trees"])
+    assert len(stands) == payload["counts"]["trees"] == support["trees"] > 10
+    assert not any(forbidden.buffer(-1e-3).contains(shapely.Point(*row[:2])) for row in stands)
+    assert stands[:, 3].max() == 12
+    heights = np.asarray(Image.open(out / scene[1]["heightmap"]))
+    assert stands[:, 2] == pytest.approx(frame.sample_heightmap(heights, scene[1], stands[:, :2]), abs=0.05)
+    apart = np.linalg.norm(stands[:, None, :2] - stands[None, :, :2], axis=2) + np.eye(len(stands)) * 99
+    assert apart.min() > 5
     assert payload["counts"]["canopy_clusters"] == len(support["clusters"])
 
 
@@ -158,7 +168,7 @@ def test_optional_source_status_and_empty_geometry(scene, mode, status):
     result, payload = run(scene, sources)
     assert payload["sources"]["canopy"]["status"] == status
     assert payload["sources"]["buildings"]["status"] == "absent"
-    assert result["counts"] == {"buildings": 0, "canopy_clusters": 0, "batches": 0, "triangles": 0}
+    assert result["counts"] == {"buildings": 0, "canopy_clusters": 0, "batches": 0, "triangles": 0, "trees": 0}
 
 
 def test_context_canopy_excludes_closed_primary_bounds_from_meshes_and_probes(scene):
@@ -353,7 +363,7 @@ def test_pipeline_context_preserves_primary_inventory_and_tracks_geometry_depend
 
 
 def test_four_kilometre_context_grounds_exterior_geometry_far_beyond_primary(tmp_path):
-    site = SimpleNamespace(tile=Tile(h.WEST - 504, h.SOUTH - 504, 1, 1008),
+    site = SimpleNamespace(seed=7, tile=Tile(h.WEST - 504, h.SOUTH - 504, 1, 1008),
                            context_size_m=4032.0, crs=h.CRS, imagery=SimpleNamespace(bands=None))
     e, n = np.meshgrid(np.arange(-2016, 2017, 8), np.arange(-2016, 2017, 8), indexing="ij")
     heights = (32768 + e + n * 2).astype(np.uint16)
@@ -406,12 +416,13 @@ def test_canopy_open_boundaries_stay_below_nonplanar_exported_ground(scene):
     heights = np.asarray(Image.open(scene[2] / scene[1]["heightmap"]))
     cloud = np.concatenate(list(triangles(payload, "canopy")))
     # The exposed corner of the forest has a shoulder as well as a buried footing, not a full-height spike.
-    corner = [-64, 64]
+    share = cg.SETTINGS["canopy_share"]
+    corner = [-56, 56]  # the outermost ring of support cells is trees alone
     rise_at_edge = cloud[(cloud[:, :2] == corner).all(axis=1), 2] - frame.sample_heightmap(heights, scene[1], [corner])
     assert rise_at_edge.min() <= 0 and 0 < rise_at_edge.max() < 12
     for xy, rise in [((-52, 52), 20), ((-48, 48), 14), ((-44, 44), 12)]:
         top = cloud[(cloud[:, :2] == xy).all(axis=1), 2]
-        assert top.size and np.allclose(top, frame.sample_heightmap(heights, scene[1], [xy]) + rise)
+        assert top.size and np.allclose(top, frame.sample_heightmap(heights, scene[1], [xy]) + rise * share)
     # The canopy is continuous across batches, so its open edges are those of all canopy meshes together.
     edges = {}
     for mesh in payload["meshes"]:

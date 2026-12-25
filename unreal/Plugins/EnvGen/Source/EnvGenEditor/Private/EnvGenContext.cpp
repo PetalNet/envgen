@@ -161,6 +161,24 @@ bool BuildEnvGenContext(UWorld* World, const FString& ManifestPath, UMaterialInt
 		if (V.ContainsNaN()) { Error = TEXT("context probe exceeds world range"); return false; }
 		ParsedProbes.Add(V);
 	}
+	const TArray<TSharedPtr<FJsonValue>>* Trees = nullptr;
+	int32 TreeCount = 0;
+	if (!Data->TryGetArrayField(TEXT("trees"), Trees) || !Count(**Counts, TEXT("trees"), 100000, TreeCount) || TreeCount != Trees->Num())
+	{ Error = TEXT("invalid context trees"); return false; }
+	TArray<FEnvGenContextTree> ParsedTrees;
+	for (const auto& Row : *Trees)
+	{
+		TArray<double> V;
+		if (!Numbers(Row, 7, V) || V[0] < Bounds[0] || V[0] > Bounds[2] || V[1] < Bounds[1] || V[1] > Bounds[3]
+			|| (FMath::Abs(V[0]) < Half && FMath::Abs(V[1]) < Half) || V[3] <= 0 || V[4] <= 0)
+		{ Error = TEXT("invalid context tree"); return false; }
+		FEnvGenContextTree& Tree = ParsedTrees.AddDefaulted_GetRef();
+		Tree.FootCm = FVector(V[1] * 100, V[0] * 100, V[2] * 100);
+		Tree.HeightM = V[3];
+		Tree.CrownRadiusM = V[4];
+		Tree.bConifer = V[5] > 0;
+		Tree.YawDeg = V[6];
+	}
 	TArray<FBatch> Batches;
 	TSet<FString> MeshKinds;
 	int32 Total = 0;
@@ -225,6 +243,7 @@ bool BuildEnvGenContext(UWorld* World, const FString& ManifestPath, UMaterialInt
 	State.bPresent = true;
 	State.GroundProbesCm = MoveTemp(ParsedProbes);
 	State.Counts = *Counts;
+	State.Trees = MoveTemp(ParsedTrees);
 	if (Batches.IsEmpty()) return true;
 	if (!Material) { Error = TEXT("context geometry needs the registered imagery material"); return false; }
 	State.Material = Material;
