@@ -1862,7 +1862,7 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 					const FVector3f Next = Path.Last() + Way(Facing, Lift + Random.FRandRange(-0.05f, 0.05f)) * (Length / Joints);
 					Path.Add(FVector3f(Next.X, Next.Y, FMath::Max(Next.Z, Thick * 0.2f)));
 				}
-				Stem(Path, Thick, Thick * 0.3f, 7, Bark * Random.FRandRange(0.8f, 1.1f), 0, 0);
+				Stem(Path, Thick, Thick * 0.3f, 7, FLinearColor(2.7f, 1.75f, 2.9f) * Random.FRandRange(0.75f, 1.15f), 0.8f, 0.8f);
 				return Path;
 			};
 			const float Length = Random.FRandRange(95.f, 130.f), Thick = Variety.WidthMaxCm, Facing = Random.FRand() * 2 * PI;
@@ -3160,7 +3160,7 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 // Last year's leaves, scanned: damp and dark in one place, dry and pale in the next.
 float3 leaf=lerp(Leaves,LeavesTurned,turn);
 // The scan is of dry leaves on a bright day; on a wood's floor they are damp, duller and part rotted.
-leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.40,0.82,n)*clamp(1+edge*1.5,0.55,1.5);
+leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.38,0.84,smoothstep(0.28,0.72,n+edge*0.7))*clamp(1+edge*1.3,0.6,1.45);
 // Out in the open the bare places are trodden earth, not fallen leaves.
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
