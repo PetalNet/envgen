@@ -4145,6 +4145,11 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	}
 
 	for (const TCHAR* Name : {TEXT("rubble"), TEXT("cement"), TEXT("stones")}) Manifest.Rubble.AddDefaulted_GetRef().Name = Name;
+	// A road through a wood is paved though none of the ground is: its mesh still wants the asphalt scan.
+	if (!Manifest.Layers.ContainsByPredicate([](const FLayer& Layer) { return Layer.Name == PavedLayer; }))
+	{
+		Manifest.Rubble.AddDefaulted_GetRef().Name = PavedLayer;
+	}
 	if (!LoadScans(MaterialsDirectory, Manifest.Layers, Error) || !LoadScans(MaterialsDirectory, Manifest.Rubble, Error))
 	{
 		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
