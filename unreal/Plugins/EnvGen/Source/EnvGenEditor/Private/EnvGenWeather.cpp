@@ -243,7 +243,7 @@ return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bL
 float dry=1.0-saturate(Wet*1.6), hard=(1.0-Earth)*(1.0-saturate(green*1.5));
 colour=lerp(colour,colour*float3(1.22,1.17,1.08),Earth*dry*smoothstep(0.25,0.7,a));
 colour*=1.0-0.62*Split;
-float dust=hard*dry*(0.30*smoothstep(0.42,0.75,n*0.55+b*0.25+tuft*0.2)+0.50*saturate(Low/2.5)*smoothstep(0.2,0.6,tuft)); 
+float dust=hard*dry*(0.14*smoothstep(0.42,0.75,n*0.55+b*0.25+tuft*0.2)+0.50*saturate(Low/2.5)*smoothstep(0.2,0.6,tuft)); 
 colour=lerp(colour,float3(0.215,0.178,0.132)*(0.75+0.5*b),dust); rough=lerp(rough,0.95,dust);
 // Wet: the same earth is dark, slick mud, smoothest where it has been standing in water, and the dust runs into hollows.
 float slick=Earth*saturate(Wet*1.3)*smoothstep(0.25,0.65,a*0.6+b*0.4+saturate((Low+1.0)/4.0)*0.3);

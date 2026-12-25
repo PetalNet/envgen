@@ -30,7 +30,7 @@ float Dried(float2 p, float basin) { float where=smoothstep(0.42,0.62,VN(p/3.7+1
  float2 q=p+(float2(VN(p/0.09+2.0),VN(p/0.09+31.0))-0.5)*0.045; float wide=0.006*where*(0.4+1.2*VN(p/0.25+6.0));
  return where*max(1.0-smoothstep(wide*0.4,wide+0.003,Plates(q,0.17)),0.55*(1.0-smoothstep(wide*0.2,wide*0.5+0.002,Plates(q+5.0,0.065)))); }
 // How far gone the paving is, 0 to 1: some stretches are nearly new and others past mending.
-float Age(float2 p) { return smoothstep(0.34,0.74,VN(p/27.0+5.0)*0.62+VN(p/8.3+2.0)*0.38); }
+float Age(float2 p) { return smoothstep(0.24,0.68,VN(p/27.0+5.0)*0.58+VN(p/8.3+2.0)*0.42); }
 // One pothole or none in each cell of a turned grid. x: depth in metres, y: 1 at its rim falling to 0 at twice its reach.
 float2 HoleIn(float2 p, float cell, float turn, float most) {
  float2 t=float2(p.x*cos(turn)-p.y*sin(turn),p.x*sin(turn)+p.y*cos(turn))/cell+turn*7.0;
@@ -73,7 +73,9 @@ float3 Paving(float3 grey, float2 p, float share, float pixel) {
  float fine=saturate(0.008/max(pixel,0.0005)), grit=lerp(0.5,VN(p/0.011)*0.6+VN(p/0.027+4.0)*0.4,fine);
  // Weathered unevenly over many metres, pale where wheels polish it, dark where cars have dripped.
  float3 c=grey*(1.0+(VN(p/8.7+29.0)-0.5)*0.20+(VN(p/2.3)-0.5)*0.16+(VN(p/0.42+6.0)-0.5)*0.09)*(0.92+0.16*grit);
- c*=lerp(1.0,0.62,smoothstep(0.80,0.95,VN(p/0.37))*smoothstep(0.45,0.7,VN(p/2.6)));
+ // Oil and drips: a ragged pool with spots flung off it, never a neat oval.
+ float2 dq=float2(p.x*0.6+p.y*0.8,p.y*0.6-p.x*0.8)+(float2(VN(p/0.19+3.0),VN(p/0.19+11.0))-0.5)*0.22; float drip=VN(dq/0.41)*0.62+VN(p/0.13+4.0)*0.26+VN(dq/0.037+8.0)*0.12;
+ c*=lerp(1.0,0.60,smoothstep(0.60,0.80,drip)*smoothstep(0.42,0.68,VN(p/2.6)));
  // Squares cut out and filled with newer asphalt, never quite straight, sealed round the rim.
  float2 cell=floor(p/9.3); float2 half_=lerp(float2(0.5,0.35),float2(2.1,1.1),float2(H1(cell+2.2),H1(cell+5.5)));
  float ang=H1(cell+7.7)*0.5+0.4; float2 o=(p/9.3-cell-0.5)*9.3; o=float2(o.x*cos(ang)-o.y*sin(ang),o.x*sin(ang)+o.y*cos(ang));
@@ -93,6 +95,7 @@ float3 Paving(float3 grey, float2 p, float share, float pixel) {
  return lerp(c,float3(0.165,0.130,0.090)*(0.7+0.6*grit),silt*0.6); }
 // The stone under the asphalt: damp and shaded at the foot of a hole's wall, paler where it is swept dry.
 float3 Under(float3 stone, float2 p) { float deep=Hole(p).x;
+ float worn=dot(stone,float3(0.2126,0.7152,0.0722)); stone=lerp(float3(worn,worn,worn),stone,0.45)*float3(0.62,0.60,0.57); // Crushed road base, tarred and dirty, not beach sand.
  return stone*lerp(1.0,0.62,smoothstep(0.012,0.05,deep))*(0.82+0.36*VN(p/0.6+8.0)); }
 // The tilt of the broken surface: across and along, to add to the normal.
 float2 Tilt(float2 p, float share, float pixel) { float s=max(0.006,pixel*1.5); float h=Dent(p,share,pixel);

@@ -2792,7 +2792,8 @@ return float4(dx,dy);
 			FCustomInput& ScanPattern = TextureContrast->Inputs.AddDefaulted_GetRef();
 			ScanPattern.InputName = TEXT("Pattern");
 			ScanPattern.Input.Connect(0, Structure);
-			TextureContrast->Code = TEXT("return clamp(1+(Pattern-1)*1.6,0.2,2.0);");
+			// The stones in worn asphalt stand out pale and dark from the tar; the scan is of a newer, more even road.
+			TextureContrast->Code = Layer.Name == PavedLayer ? TEXT("float grain=dot(Pattern,float3(0.2126,0.7152,0.0722)); return clamp(1+(grain-1)*2.6,0.25,2.6)*lerp(float3(1,1,1),Pattern/max(grain,0.01),0.6);") : TEXT("return clamp(1+(Pattern-1)*1.6,0.2,2.0);");
 			UMaterialExpressionLinearInterpolate* DetailAmount = Node<UMaterialExpressionLinearInterpolate>(Material, -250, Y + 50);
 			DetailAmount->ConstA = 1.f;
 			DetailAmount->B.Connect(0, TextureContrast);
@@ -2859,7 +2860,9 @@ return float4(dx,dy);
 				ShareInput.Input.Connect(0, PavedShare);
 				Worn->Code = FString(EnvGenPavingWear) + EnvGenPavingView + TEXT(R"(
 float luma=dot(Base,float3(0.2126,0.7152,0.0722));
-float3 grey=lerp(float3(luma,luma,luma),Base,0.25)*float3(1.0,1.0,1.03);
+// Asphalt is laid at about 0.05 and bleaches to 0.12, 0.15 at the most (measured by the EPA's and FHWA's pavement
+// surveys); a photo reads it brighter. Paler paving stays the paler, within that.
+float3 grey=lerp(float3(luma,luma,luma),Base,0.25)*float3(1.0,1.0,1.03)*(0.150*(1.0-exp(-luma/0.150))/max(luma,0.001));
 [branch] if (Share<0.02) return grey;
 return wear.Paving(grey,p,Share,pixel);)");
 				LayerBase = Worn;
