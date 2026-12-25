@@ -4,6 +4,7 @@
 #include "EnvGenTour.h"
 #include "EnvGenWalker.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
@@ -15,6 +16,12 @@ AEnvGenGameMode::AEnvGenGameMode()
 void AEnvGenGameMode::StartPlay()
 {
 	Super::StartPlay();
+
+	// Class labels are drawn a second time over everything for segmentation cameras. Played as a game there are none.
+	if (IConsoleVariable* Labels = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth")))
+	{
+		Labels->Set(FParse::Param(FCommandLine::Get(), TEXT("EnvGenLabels")) ? 3 : 0, ECVF_SetByCode);
+	}
 
 	FString TourName;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("EnvGenTour="), TourName))

@@ -305,7 +305,7 @@ namespace
 		TOptional<FSurface> Surround;
 		FString GeometryColourFile;
 		TArray<FLayer> Layers;
-		// The stone that shows where paving has broken up: a scan like a class's, without a weightmap.
+		// Scans without a weightmap: the stone that shows where paving has broken up, then concrete's skin and the stones in it.
 		TArray<FLayer> Rubble;
 		TArray<FCheckPoint> CheckPoints;
 		FEnvGenLighting Lighting;
@@ -4111,8 +4111,7 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		return false;
 	}
 
-	Manifest.Rubble.SetNum(1);
-	Manifest.Rubble[0].Name = TEXT("rubble");
+	for (const TCHAR* Name : {TEXT("rubble"), TEXT("cement"), TEXT("stones")}) Manifest.Rubble.AddDefaulted_GetRef().Name = Name;
 	if (!LoadScans(MaterialsDirectory, Manifest.Layers, Error) || !LoadScans(MaterialsDirectory, Manifest.Rubble, Error))
 	{
 		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);

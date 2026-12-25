@@ -106,6 +106,58 @@
 					"bytes": 3714434
 				}
 			}
+		},
+		"cement": {
+			"asset": "gravel_concrete_03",
+			"size_cm": 210,
+			"maps": {
+				"base_colour": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/gravel_concrete_03/gravel_concrete_03_diff_4k.jpg",
+					"md5": "d76426ec3192ea946d42b032e8f0e28d",
+					"bytes": 13051961
+				},
+				"normal": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/gravel_concrete_03/gravel_concrete_03_nor_gl_4k.jpg",
+					"md5": "61b4e62036a32c9bee7b9f79ed0b45a7",
+					"bytes": 12989968
+				},
+				"roughness": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/gravel_concrete_03/gravel_concrete_03_rough_4k.jpg",
+					"md5": "bbed60fe2485e17ba691e334df0fe1a0",
+					"bytes": 5662062
+				},
+				"height": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/gravel_concrete_03/gravel_concrete_03_disp_4k.jpg",
+					"md5": "5d97729ed83a8336a54e10ba205ea712",
+					"bytes": 4165780
+				}
+			}
+		},
+		"stones": {
+			"asset": "concrete_floor_01",
+			"size_cm": 200,
+			"maps": {
+				"base_colour": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_floor_01/concrete_floor_01_diff_4k.jpg",
+					"md5": "0cdd6bdf8473d81bafb624a90aac694e",
+					"bytes": 10672216
+				},
+				"normal": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_floor_01/concrete_floor_01_nor_gl_4k.jpg",
+					"md5": "bf5d65857bd64cd8c3787870cde52ad9",
+					"bytes": 9192868
+				},
+				"roughness": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_floor_01/concrete_floor_01_rough_4k.jpg",
+					"md5": "ab72517eeda3085012138c1fec190f5e",
+					"bytes": 5399203
+				},
+				"height": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_floor_01/concrete_floor_01_disp_4k.jpg",
+					"md5": "c9f999beaf845691577c7c9f345c19dc",
+					"bytes": 2877358
+				}
+			}
 		}
 	},
 	"note": "size_cm is the ground each scan covers, from the asset's published dimensions, so one repeat is that long",

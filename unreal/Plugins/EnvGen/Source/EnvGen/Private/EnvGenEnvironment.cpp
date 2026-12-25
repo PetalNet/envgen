@@ -159,6 +159,7 @@ void AEnvGenEnvironment::Apply()
 	// into the sky's light, which the cloud layer itself does; the beam keeps the quarter that still has a direction.
 	const double Overcast = FMath::Clamp((Cloud - 0.25) / 0.75, 0.0, 1.0);
 	const double Through = FMath::Lerp(1.0, 0.25, FMath::Pow(Overcast, 1.5));
+	const double Direct = 1.0 - FMath::SmoothStep(0.15, 0.85, Overcast);
 	// Lux on a surface facing the light, and on level ground, as the camera's exposure is set for.
 	const double SunPart = SunLux(FMath::Max(Elevation, LowestBeamDeg)) * Up * Up * Through;
 	const double MoonPart = MoonLux * MoonRise * Through;
@@ -189,7 +190,17 @@ void AEnvGenEnvironment::Apply()
 			: BeamLux;
 		Beam->SetIntensity(float(FMath::Max(Outer, 0.0)));
 		Beam->SetLightColor(FLinearColor::LerpUsingHSV(FLinearColor::White, FLinearColor(0.62f, 0.74f, 1.0f), float(Moon)));
-		Beam->SetCastShadows(BeamLux > 0.01 && Overcast < 0.85);
+		// Under cloud the light comes from the whole sky, so shadows soften and then go. The beam still lights the cloud,
+		// which is where the sky's brightness comes from, but the ground gets that light from the sky instead.
+		Beam->SetDiffuseScale(float(Direct));
+		Beam->SetSpecularScale(float(Direct));
+		Beam->SetLightSourceAngle(float(FMath::Lerp(0.5357, 6.0, FMath::Min(Overcast * 2.0, 1.0))));
+		Beam->SetCastShadows(BeamLux > 0.01 && Direct > 0.03);
+	}
+	if (ASkyLight* Sky = FirstActor<ASkyLight>(World))
+	{
+		const double Moved = BeamLux * (1.0 - Direct) * FMath::Sin(FMath::DegreesToRadians(BeamHeightDeg));
+		Sky->GetLightComponent()->SetIntensity(float(FMath::Clamp(1.0 + Moved / FMath::Max(SkyLux, 1e-6), 1.0, 3.0)));
 	}
 
 	if (AVolumetricCloud* Clouds = FirstActor<AVolumetricCloud>(World))

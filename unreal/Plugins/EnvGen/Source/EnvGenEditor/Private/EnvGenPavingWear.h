@@ -117,3 +117,60 @@ inline const TCHAR* EnvGenPavingView = TEXT(R"HLSL(
 float2 p=Here.xy*0.01;
 float pixel=max(sqrt(length(ddx(p))*length(ddy(p))),0.0005);
 )HLSL");
+
+/**
+ * HLSL for concrete that has been walked and driven on, after EnvGenPavingWear, which it draws on: slabs that weather
+ * apart, tooled joints with chipped arrises, a broomed skin of cement worn through to its stones, cracks that end at
+ * the slab's edge, dirt and moss in the joints. `s` is the place in slabs, `sx` and `sy` how it changes a metre along x and y.
+ */
+inline const TCHAR* EnvGenSlabWear = TEXT(R"HLSL(struct FSlab : FWear {
+// Which slab: a number for each, the same whichever vertex it is reckoned from.
+float Which(float2 s) { float2 id=floor(s); return H1(id-16.0*floor(id/16.0)+2.0); }
+float Edge(float2 s, float size) { float2 j=(0.5-abs(frac(s)-0.5))*size; return min(j.x,j.y); }
+// Metres to a crack that has run across a slab; it stops at the slab's joints. One slab in four has gone.
+float Crack(float2 p, float2 s) { if (frac(Which(s)*7.31)<0.74) return 9.0;
+ return Plates(Bend(p),2.6)+0.05*(1.0-smoothstep(0.30,0.42,VN(p/0.9+13.0))); }
+// Where the skin of cement has worn or frosted off and the stones in it show, 0 to 1.
+float Worn(float2 p, float2 s) { return smoothstep(0.50,0.66,VN(p/3.1+4.0)*0.42+VN(p/0.62+9.0)*0.27+VN(p/0.11)*0.19+VN(p/0.024)*0.12+(frac(Which(s)*3.7)-0.5)*0.16); }
+// Bites out of the arris where slabs have knocked together, 0 to 1.
+float Chip(float2 p, float edge) { return smoothstep(0.0,0.10,(VN(p/0.19+21.0)*0.6+VN(p/0.045+2.0)*0.4-0.60)*smoothstep(0.35,0.65,VN(p/1.9+33.0))-edge*1.6); }
+// How far below its laid face the surface is, in metres.
+float Sink(float2 p, float2 s, float size, float pixel) {
+ float edge=Edge(s,size), soft=max(pixel,0.0015), crack=Crack(p,s);
+ float d=0.009*(1.0-smoothstep(0.002,0.011+soft,edge))+0.008*Chip(p,edge);
+ d=max(d,0.007*(1.0-smoothstep(0.0010,0.0032+soft,crack)));
+ // Drawn over with a broom while wet: fine ridges across the slab, gone where it has worn.
+ float worn=Worn(p,s); [branch] if (pixel<0.004) { float2 at=s*size; d+=0.00035*(1.0-worn)*saturate(1.6-pixel/0.0025)*VN(float2(at.x/0.11,at.y/0.0042)); }
+ return d+0.0016*worn; }
+float2 Slope(float2 p, float2 s, float2 sx, float2 sy, float size, float pixel) {
+ float e=max(0.0012,pixel); float h=Sink(p,s,size,pixel);
+ return clamp(float2(Sink(p+float2(e,0),s+sx*e,size,pixel)-h,Sink(p+float2(0,e),s+sy*e,size,pixel)-h)/e,-1.2,1.2)*saturate(0.03/pixel); }
+// `cement` and `stones` are the two scans over their own means, so the colour laid stays the colour seen.
+float4 Look(float3 laid, float3 cement, float3 stones, float2 p, float2 s, float size, float pixel) {
+ float which=Which(s), edge=Edge(s,size), worn=Worn(p,s), crack=Crack(p,s), chip=Chip(p,edge);
+ float3 c=laid*(0.80+0.30*which)*lerp(float3(1,1,1),float3(1.05,1.0,0.92),frac(which*5.3));
+ c*=lerp(clamp(1.0+(cement-1.0)*1.25,0.35,1.7),clamp(stones,0.30,2.2)*0.80,max(worn*0.85,chip));
+ // Weathered over metres, darker where water runs off it and leaves lie, tyres and feet, drips and gum.
+ c*=(0.80+0.40*VN(p/2.7+11.0))*(0.90+0.20*VN(p/0.51+3.0));
+ float stain=smoothstep(0.55,0.85,VN(p/1.15+71.0)*0.7+VN(p/0.21+5.0)*0.3); c*=lerp(float3(1,1,1),float3(0.70,0.66,0.58),stain*0.8);
+ c*=1.0-0.35*smoothstep(0.80,0.90,VN(p/0.16+41.0))*smoothstep(0.5,0.7,VN(p/2.2+8.0));
+ // Dirt washes into the joints and lies along them, in places with moss.
+ float silt=(1.0-smoothstep(0.0,0.02+0.16*VN(p/0.55+5.0)*VN(p/0.09+1.0),edge));
+ c=lerp(c,float3(0.120,0.098,0.070)*(0.6+0.8*VN(p/0.012)),silt*0.62);
+ float moss=silt*smoothstep(0.52,0.72,VN(p/2.3+17.0))*smoothstep(0.35,0.6,VN(p/0.05));
+ c=lerp(c,float3(0.050,0.066,0.022)*(0.5+VN(p/0.009)),moss*0.8);
+ float gap=1.0-smoothstep(0.0015,0.0045+pixel,edge); gap*=min(1.0,0.006/pixel+0.15);
+ float split=(1.0-smoothstep(0.0008,0.0022+pixel,crack))*min(1.0,0.004/pixel+0.08);
+ c*=1.0-0.10*(1.0-smoothstep(0.0,0.05,crack));
+ c=lerp(c,float3(0.040,0.034,0.026),max(gap,split)*0.85);
+ return float4(c,saturate(0.88+0.06*worn-0.10*stain)); }
+};
+FSlab slab;
+)HLSL");
+
+/** Where a pixel of concrete lies: on the slab's face, or along the side of a kerb. From `Here`, `N`, `Laid` (its y the slab's size) and `Slab`. */
+inline const TCHAR* EnvGenSlabPlace = TEXT(R"HLSL(
+bool top=abs(N.z)>0.7; float2 p=(top?Here.xy:float2(dot(Here.xy,float2(-N.y,N.x)),Here.z))*0.01;
+float2 px=ddx(p), py=ddy(p); float pixel=max(sqrt(length(px)*length(py)),0.0005);
+bool laid=top&&Laid.y>0; float size=laid?Laid.y:1.5; float2 s=laid?Slab.xy:float2(p.x/1.5,top?p.y/1.5:0.5);
+)HLSL");
