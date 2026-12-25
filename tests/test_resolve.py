@@ -115,3 +115,18 @@ def test_an_image_service_that_times_out_is_asked_again(monkeypatch):
 
     assert _fetch("https://example.com/export", sleep=waits.append) == b"II*\x00rest"
     assert waits == [5.0, 10.0]
+
+
+def test_no_canopy_tile_is_no_coverage_but_a_dropped_connection_is_an_error():
+    import urllib.error
+
+    def refuse(error):
+        def get(url, **kwargs):
+            assert kwargs["method"] == "HEAD"
+            raise error
+        return get
+
+    assert resolve.find_canopy(38.0, -90.0, get=refuse(urllib.error.HTTPError("u", 404, "missing", None, None))) is None
+    with pytest.raises(OSError):
+        resolve.find_canopy(38.0, -90.0, get=refuse(urllib.error.URLError("connection reset")))
+    assert resolve.find_canopy(38.0, -90.0, get=lambda url, **kwargs: b"")["kind"] == "cog"

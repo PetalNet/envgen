@@ -173,9 +173,15 @@ if (%d==1) {
 }
 if (%d==2) {
  // Slabs lie along the road where the mesh says how (TintB.y is their size in metres), else on the map's grid.
+#if %d
  bool laid=TintB.y>0;
  float size=laid?TintB.y:1.5;
  float2 s=laid?Slab.xy:q/1.5;
+#else
+ bool laid=false;
+ float size=1.5;
+ float2 s=q/1.5;
+#endif
  float2 joint=(.5-abs(frac(s)-.5))*size;
  float fw=max(length(fwidth(q)),.0001);
  crack=(1-smoothstep(max(0.,.012-fw),.012+fw,min(joint.x,joint.y)))*min(1.,.012/fw);
@@ -209,7 +215,7 @@ colour=lerp(float3(.065,.08,.0375)*modulation,colour,fade);
 colour*=lerp(float3(1,1,1),float3(TintRG.x,TintRG.y,TintB.x),.20);
 #endif
 return float4(colour,saturate(%.5f+.08*(wear-.5)+.08*crack));
-)HLSL"), Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern,
+)HLSL"), Finish.Pattern, Finish.Pattern, IsTinted(Name) ? 1 : 0, Finish.Pattern, Finish.Pattern, Finish.Pattern,
 			PaintImage ? 1 : 0, Finish.Albedo.R, Finish.Albedo.G, Finish.Albedo.B,
 			Name.StartsWith(TEXT("grass_paint_")) ? 1 : 0, PaintImage ? 1 : 0, IsTinted(Name) ? 1 : 0, Finish.Roughness);
 		if (IsTinted(Name))
