@@ -389,6 +389,17 @@ void AEnvGenEnvironment::ReadConditionsFile()
 void AEnvGenEnvironment::BeginPlay()
 {
 	Super::BeginPlay();
+	// Grass is planted square by square as a viewer nears. Planted only just past where it starts to show, a square
+	// comes up in plain sight; planted well beyond, it is there, sunk, before its first tuft rises. Set here so any
+	// project the map is dropped into has it; a project that sets its own values in its console settings keeps them.
+	for (const TPair<const TCHAR*, float>& Setting : {TPair<const TCHAR*, float>(TEXT("grass.GuardBandMultiplier"), 1.6f),
+		TPair<const TCHAR*, float>(TEXT("grass.GuardBandDiscardMultiplier"), 1.8f), TPair<const TCHAR*, float>(TEXT("grass.MaxCreatePerFrame"), 4.f)})
+	{
+		if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Setting.Key))
+		{
+			Variable->Set(Setting.Value, ECVF_SetByScalability);
+		}
+	}
 	FParse::Value(FCommandLine::Get(), TEXT("EnvGenConditions="), ConditionsFile);
 	FString Initial;
 	// Until something is set, the level keeps the light the build fitted to the imagery.

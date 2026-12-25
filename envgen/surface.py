@@ -441,6 +441,42 @@ def without_islands(labels: np.ndarray, cell_m: float) -> tuple[np.ndarray, floa
     return result, float((result != labels).mean())
 
 
+# How far an outline is evened out: along broad areas, and along strips too narrow to stand that. Priors.
+OUTLINE_M = 4.0
+STRIP_OUTLINE_M = 1.3
+STRIP_HALF_WIDTH_M = 4.0
+
+
+def smooth_outlines(labels: np.ndarray, count: int, cell_m: float) -> np.ndarray:
+    """The labels with every outline drawn as a clean curve.
+
+    An outline read off a picture follows its pixels, the shade of trees and the clutter along an edge, and comes out
+    ragged. Paving is laid to a line and a ball field is raked to one. Broad areas are evened out over several metres;
+    a path is narrower than that and would vanish, so narrow strips are evened out only a little.
+    """
+    if count < 2:
+        return labels
+    one_hot = [(labels == index).astype(np.float32) for index in range(count)]
+    broad = np.argmax([ndimage.gaussian_filter(layer, OUTLINE_M / cell_m, mode="nearest") for layer in one_hot], axis=0)
+    fine = np.argmax([ndimage.gaussian_filter(layer, STRIP_OUTLINE_M / cell_m, mode="nearest") for layer in one_hot], axis=0)
+    strip = np.zeros(labels.shape, dtype=bool)
+    for index in range(count):
+        own = fine == index
+        if not own.any():
+            continue
+        # What a disc of that half width cannot be fitted into, found by distance: eroded, then grown back.
+        core = ndimage.distance_transform_edt(np.pad(own, 1, constant_values=True))[1:-1, 1:-1] * cell_m >= STRIP_HALF_WIDTH_M
+        reach = (ndimage.distance_transform_edt(~core) * cell_m < STRIP_HALF_WIDTH_M + cell_m) if core.any() else core
+        thin = own & ~reach
+        # A narrow strip is long; the crumbs a ragged edge leaves are not, and are what is being smoothed away.
+        patches, found = ndimage.label(thin, np.ones((3, 3)))
+        for patch, box in enumerate(ndimage.find_objects(patches), 1):
+            if max(box[0].stop - box[0].start, box[1].stop - box[1].start) * cell_m >= 7.5 * STRIP_HALF_WIDTH_M:
+                strip[box] |= patches[box] == patch
+    beside = ndimage.distance_transform_edt(~strip) * cell_m <= 1.5 if strip.any() else strip
+    return np.where(beside, fine, broad).astype(labels.dtype)
+
+
 def weights(labels: np.ndarray, count: int, cell_m: float) -> list[np.ndarray]:
     """8-bit weights per class, which sum to 255 in every cell.
 

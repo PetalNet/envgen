@@ -28,6 +28,7 @@ from . import (
     context_geometry,
     cover,
     frame,
+    drawn,
     grain,
     lidar,
     light,
@@ -102,7 +103,7 @@ SUNLIT_REACH_MIN = 0.05
 # The colour map's low-pass runs on blocks this many cells across. A numerical shortcut, not a measurement.
 POOL = 4
 
-CONTEXT_MACRO_PIXELS = 512
+CONTEXT_MACRO_PIXELS = 1024
 # The surround passes under the tile; it sits this far below the detailed surface there so it never shows through.
 CONTEXT_SINK_M = 1.0
 
@@ -744,6 +745,8 @@ def build_surface(
         # The ground under a roof is the class of the ground around it: the roof's own colour is not ground.
         labels = buildings.label_under(labels, _sample_cells(roofs, tile.vertices))
         fit["priors"].append("prior: the ground under a building is the class of the nearest ground not under one")
+    labels = surface.smooth_outlines(labels, len(names), tile.quad_m)
+    fit["priors"].append(f"prior: outlines are evened out over {surface.OUTLINE_M:g} m, narrow strips over {surface.STRIP_OUTLINE_M:g} m")
     weights = surface.weights(labels, len(names), tile.quad_m)
     fallback_weights = None
     if ortho and "raster" in ortho:
@@ -1074,6 +1077,25 @@ def build_macro_colour(
     }
 
 
+def build_ground_tone(site: Site, out: Path, layers: list[dict], macro: dict) -> dict:
+    """The tone the engine draws grass in: made, not photographed (see drawn.py)."""
+    tile, pixels = site.tile, macro["pixels"]
+    cell_m = tile.size_m / pixels
+    measured = surface.to_linear(np.moveaxis(
+        np.asarray(Image.open(out / macro["file"])).swapaxes(0, 1)[::-1].astype(np.float32), -1, 0))
+    names = [layer["name"] for layer in layers]
+    grass = np.zeros((pixels, pixels), np.float32)
+    mean = measured.reshape(3, -1).mean(axis=1)
+    if surface.GRASS in names:
+        grass = _sample_cells(read_weights(out, layers)[names.index(surface.GRASS)], pixels)
+        own = grass > 0.9
+        mean = measured[:, own].mean(axis=1) if own.any() else mean
+    tone = drawn.grass_tone(measured, grass, mean, tile.west + cell_m / 2, tile.north - cell_m / 2, cell_m, site.seed)
+    _write_rgb(surface.to_encoded(tone), out / "ground_tone.png")
+    return {"file": "ground_tone.png", "files": ["ground_tone.png"], "pixels": pixels, "trend_m": drawn.TREND_M,
+            "priors": [f"prior: grass keeps its mean colour, a measured trend over {drawn.TREND_M:g} m and made unevenness; no picture is drawn"]}
+
+
 def _measured_colour(
     fitted: np.ndarray,
     share: np.ndarray,
@@ -1324,6 +1346,8 @@ def build_growth(
     if covering:
         with rasterio.open(out / covering["height"]) as source:
             canopy = _sample_cells(source.read(1), pixels)
+    cell_m = site.tile.size_m / pixels
+    ratio = drawn.lawn_signal(ratio, grass, site.tile.west + cell_m / 2, site.tile.north - cell_m / 2, cell_m, site.seed)
     packed, report = turf.growth(grass, ratio, canopy, ground, site.tile.size_m / pixels, site.seed)
     _write_rgb(packed * 255, out / "turf_growth.png")
     controls = turf.condition(grass, ratio, site.tile.size_m / pixels)
@@ -1543,19 +1567,28 @@ def build_context(
                 resampling=Resampling.average,
             )
         clear = 1 - clear
-    sigma = MACRO_LOW_PASS_M / pixel
-    if not curves:
-        colour = _low_pass_of_sunlit(colour, clear, sigma)
-    else:
-        # The surround takes the tile's fitted splits and each class's fitted curve, so it is albedo as well.
+    if classes and classes.get("splits"):
+        # Clean areas of the classes' own colours: beyond the tile, too, no picture is laid on the ground.
+        names = [layer["name"] for layer in classes["layers"]]
         labels = surface.apply_splits(colour, nir, classes["splits"])
-        albedo = np.zeros_like(colour)
-        for index, layer in enumerate(classes["layers"]):
-            own = (labels == index).astype(np.float32)
-            if own.any():
-                passed = _low_pass_of_sunlit(colour, clear * own, sigma)
-                albedo += _blur(own, sigma) * surface.apply_curve(passed, curves[layer["name"]])
-        colour = surface.to_encoded(albedo)
+        linear = surface.to_linear(colour)
+        means = [layer.get("mean_linear_rgb") or linear[:, labels == index].mean(axis=1) if (labels == index).any()
+                 else layer.get("mean_linear_rgb") or linear.reshape(3, -1).mean(axis=1)
+                 for index, layer in enumerate(classes["layers"])]
+        if surface.PAVED in names and surface.GRASS in names:
+            field = drawn.dry_fields(linear, labels == names.index(surface.PAVED), pixel)
+            labels = np.where(field, len(names), labels)
+            names = [*names, "field"]
+            share = drawn.FIELD_GRASS_SHARE
+            means = [*means, share * np.asarray(means[names.index(surface.GRASS)]) + (1 - share) * np.asarray(drawn.FIELD_EARTH)]
+        colour = surface.to_encoded(drawn.far_ground(labels, names, means, 1 - clear, west + pixel / 2,
+                                                     top - pixel / 2, pixel, site.seed))
+    else:
+        # Nothing tells one surface from another: one tone, its mean, unevenly.
+        linear = surface.to_linear(colour)
+        mean = linear.reshape(3, -1).mean(axis=1)
+        colour = surface.to_encoded(drawn.far_ground(np.zeros(colour.shape[1:], np.uint8), ["ground"], [mean], 1 - clear,
+                                                     west + pixel / 2, top - pixel / 2, pixel, site.seed))
     _write_rgb(colour, out / "context_colour.png")
 
     half_cm = site.context_size_m * 100 / 2
@@ -1848,6 +1881,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             surface.GROUP_MIN_M2,
             surface.EDGE_M,
             surface.MAJORITY_CELLS,
+            [surface.OUTLINE_M, surface.STRIP_OUTLINE_M, surface.STRIP_HALF_WIDTH_M],
             surface.CROWN_MAX_M2,
             surface.CROWN_RING_M,
             buildings_key,
@@ -1919,6 +1953,14 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         ),
     )
     macro = stages["macro_colour"]
+    stages["ground_tone"] = _cached(
+        out,
+        "ground_tone",
+        _stage_key(drawn.VERSION, grid, site.seed, sha256_file(out / macro["file"]),
+                   [sha256_file(out / name) for name in classes["files"]]),
+        lambda: build_ground_tone(site, out, classes["layers"], macro),
+    )
+    tone = stages["ground_tone"]
     stages["detail"] = _cached(
         out,
         "detail",
@@ -2295,6 +2337,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             key: macro[key]
             for key in ("file", "pixels", "low_pass_m", "filled_fraction", "hidden_fraction", "measured", "priors")
         },
+        "ground_tone": {key: value for key, value in tone.items() if key not in ("files", "cached")},
         "detail": {key: value for key, value in detail.items() if key not in ("cached",)},
         "vehicles": {key: value for key, value in stages["vehicles"].items() if key not in ("files", "cached")},
         "surface": {key: value for key, value in classes.items() if key not in ("files", "cached")},
@@ -2308,7 +2351,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         "stencil_classes": STENCIL_CLASSES | ({"prop": 8, "marking": 9} if site.streetscape else {}),
         "sources": sources,
     }
-    artifacts = [elevation["file"], macro["file"], detail["file"], *classes["files"], *stages["vehicles"]["files"]]
+    artifacts = [elevation["file"], macro["file"], tone["file"], detail["file"], *classes["files"], *stages["vehicles"]["files"]]
     manifest["internal_only"] = internal_build
     if survey_lighting:
         manifest["lighting"]["survey_fit"] = survey_lighting
@@ -2386,6 +2429,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
                 CONTEXT_MACRO_PIXELS,
                 MACRO_LOW_PASS_M,
                 "context-geometry-colour-v1",
+                drawn.VERSION,
+                site.seed,
+                [layer.get("mean_linear_rgb") for layer in classes["layers"]],
                 bands,
                 classes["albedo"].get("curves"),
                 classes["splits"],

@@ -38,6 +38,8 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionCameraPositionWS.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionDistance.h"
 #include "Materials/MaterialExpressionEyeAdaptation.h"
 #include "Materials/MaterialExpressionSaturate.h"
@@ -383,11 +385,11 @@ namespace
 				return false;
 			}
 		}
-		if (!Root->TryGetObjectField(TEXT("landscape"), Landscape) || !Root->TryGetObjectField(TEXT("macro_colour"), Macro) ||
+		if (!Root->TryGetObjectField(TEXT("landscape"), Landscape) || !Root->TryGetObjectField(TEXT("ground_tone"), Macro) ||
 			!Root->TryGetObjectField(TEXT("tile"), Tile) || !Root->TryGetObjectField(TEXT("georeference"), Geo) ||
 			!Root->TryGetObjectField(TEXT("stencil_classes"), Stencil))
 		{
-			Error = TEXT("the manifest needs landscape, macro_colour, tile, georeference and stencil_classes");
+			Error = TEXT("the manifest needs landscape, ground_tone, tile, georeference and stencil_classes");
 			return false;
 		}
 		Out.Directory = FPaths::GetPath(Path);
@@ -1276,6 +1278,63 @@ return lerp(EVEN(UV),varied,blend);
 		return Result;
 	}
 
+	/** How bright the top of a sward is beside a single leaf lit alone: part of what shows between tips is shadow. A prior. */
+	constexpr float SwardTopShade = 0.86f;
+
+	/** One of the live weather scalars, as a material reads it. */
+	UMaterialExpression* LiveCondition(UMaterial* Material, const TCHAR* Name, int32 X, int32 Y)
+	{
+		UMaterialExpressionCollectionParameter* Parameter = Node<UMaterialExpressionCollectionParameter>(Material, X, Y);
+		Parameter->Collection = EnvGenConditionsCollection();
+		Parameter->ParameterName = Name;
+		Parameter->ParameterId = Parameter->Collection->GetParameterId(Name);
+		return Parameter;
+	}
+
+	/**
+	 * Specular that dies away with distance. Seen low and far off, a field or a lot is all small shadowed gaps and has
+	 * no sheen; one flat surface standing in for it would go white towards the horizon. Water still shines.
+	 */
+	UMaterialExpression* MattWithDistance(UMaterial* Material, UMaterialExpression* Here, UMaterialExpression* Eye, float Near, float Far, float FromCm, float ToCm, int32 X, int32 Y)
+	{
+		UMaterialExpressionCustom* Specular = Node<UMaterialExpressionCustom>(Material, X, Y);
+		Specular->OutputType = CMOT_Float1;
+		Specular->Inputs.Empty();
+		for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), Here), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Eye"), Eye),
+			TPair<const TCHAR*, UMaterialExpression*>(TEXT("Wet"), LiveCondition(Material, TEXT("Wetness"), X - 200, Y + 50))})
+		{
+			FCustomInput& Input = Specular->Inputs.AddDefaulted_GetRef();
+			Input.InputName = Pair.Key;
+			Input.Input.Connect(0, Pair.Value);
+		}
+		Specular->Code = FString::Printf(TEXT("return max(lerp(%.4f,%.4f,smoothstep(%.1f,%.1f,distance(Here,Eye))),0.3*Wet);"), Near, Far, FromCm, ToCm);
+		return Specular;
+	}
+
+	/**
+	 * HLSL for unevenness at three sizes, each gone before it is finer than a pixel: `float uneven` about zero from
+	 * `float2 metres`. The footprint is taken across and along the view together, so a low view keeps the streaks a
+	 * real field has and does not shimmer.
+	 */
+	FString UnevenCode(const TCHAR* Sizes, const TCHAR* Strengths)
+	{
+		return FString::Printf(TEXT(R"(#define UH(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+float uneven=0;
+{
+ float foot=sqrt(max(length(ddx(metres))*length(ddy(metres)),1e-8));
+ float3 sizes=%s, strengths=%s;
+ [unroll] for(int o=0;o<3;o++)
+ {
+  float2 q=float2(metres.x*0.8-metres.y*0.6,metres.x*0.6+metres.y*0.8)/sizes[o]+o*17.3;
+  float2 i=floor(q), f=frac(q); f=f*f*(3-2*f);
+  float v=lerp(lerp(UH(i),UH(i+float2(1,0)),f.x),lerp(UH(i+float2(0,1)),UH(i+float2(1,1)),f.x),f.y)-0.5;
+  uneven+=v*strengths[o]*(1-smoothstep(0.25,0.7,foot/sizes[o]));
+ }
+}
+#undef UH
+)"), Sizes, Strengths);
+	}
+
 	UMaterialExpression* LawnFarBlend(UMaterial* Material, UMaterialExpression* Here, UMaterialExpression* Eye, UMaterialExpression* SurfaceUp, const FTurf& Turf)
 	{
 		UMaterialExpressionCustom* Blend = Node<UMaterialExpressionCustom>(Material, -1000, -900);
@@ -1328,6 +1387,7 @@ return lerp(EVEN(UV),varied,blend);
 		for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Far"), FarAlbedo),
 			TPair<const TCHAR*, UMaterialExpression*>(TEXT("Site"), SiteAlbedo),
 			TPair<const TCHAR*, UMaterialExpression*>(TEXT("Condition"), Controls),
+			TPair<const TCHAR*, UMaterialExpression*>(TEXT("Tile"), Coords),
 			TPair<const TCHAR*, UMaterialExpression*>(TEXT("FarBlend"), FarBlend)})
 		{
 			FCustomInput& Input = Surface->Inputs.AddDefaulted_GetRef();
@@ -1365,7 +1425,19 @@ return lerp(EVEN(UV),varied,blend);
 		const FLinearColor Reference = Lawn.Means[0];
 		const float ReferenceY = Reference.R * 0.2126f + Reference.G * 0.7152f + Reference.B * 0.0722f;
 		const float CanopyShade = bVegetation ? 1.f : Turf.RootShade;
-		Surface->Code = VegetationCode + FString::Printf(TEXT("float3 lawn=lerp(lerp(Lawn0,Lawn1,Condition.r),Lawn2,Condition.g); float brightness=dot(Site,float3(0.2126,0.7152,0.0722))/max(%.9f,0.0001); return lerp(lawn*brightness*%.6f,Far,FarBlend);"), ReferenceY, CanopyShade);
+		Surface->Code = VegetationCode + FString::Printf(TEXT("float3 lawn=lerp(lerp(Lawn0,Lawn1,Condition.r),Lawn2,Condition.g); float brightness=dot(Site,float3(0.2126,0.7152,0.0722))/max(%.9f,0.0001); lawn*=brightness;"), ReferenceY);
+		// Where the blades thin out with distance the ground takes over as the top of the same sward: the same leaves,
+		// brighter than the floor between blades, with the light and dark of tufts. No other picture is faded in.
+		if (bBladeRoot)
+		{
+			Surface->Code += FString::Printf(TEXT(" return lawn*lerp(%.6f,1.0,FarBlend);"), CanopyShade);
+		}
+		else
+		{
+			Surface->Code += FString::Printf(TEXT(" float2 metres=Tile*%.6f;\n"), Manifest.TileSizeCm / 100)
+				+ UnevenCode(TEXT("float3(0.35,1.1,3.7)"), TEXT("float3(0.60,0.40,0.26)"))
+				+ FString::Printf(TEXT("float3 top=lawn*(1+uneven)*lerp(float3(1,1,1),float3(1.05,1.0,0.90),saturate(0.5+uneven*1.5)); return lerp(lawn*%.6f,top*%.6f,FarBlend);"), CanopyShade, SwardTopShade);
+		}
 		return Surface;
 	}
 
@@ -1950,8 +2022,7 @@ return lerp(EVEN(UV),varied,blend);
 		Occlusion->ConstB = 1.f;
 		Occlusion->Alpha.Connect(1, Along);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Occlusion, TEXT(""), MP_AmbientOcclusion);
-		UMaterialExpressionConstant* Specular = Node<UMaterialExpressionConstant>(Material, 100, 350);
-		Specular->R = 0.25f;
+		UMaterialExpression* Specular = MattWithDistance(Material, Place, ColourEye, 0.25f, 0.05f, 400, 4000, 100, 350);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Specular, TEXT(""), MP_Specular);
 		Material->bTangentSpaceNormal = false;
 		UMaterialExpressionVertexNormalWS* BladeNormal = Node<UMaterialExpressionVertexNormalWS>(Material, -500, 200);
@@ -2020,11 +2091,21 @@ return lerp(EVEN(UV),varied,blend);
 			Input(TEXT("Random"), Random);
 			Input(TEXT("Seed"), BlueUv);
 			Input(TEXT("Time"), Node<UMaterialExpressionTime>(Material, -1100, 1500));
+			Input(TEXT("WindSpeed"), LiveCondition(Material, TEXT("WindSpeed"), -1100, 1550));
+			Input(TEXT("WindDirX"), LiveCondition(Material, TEXT("WindDirX"), -1100, 1600));
+			Input(TEXT("WindDirY"), LiveCondition(Material, TEXT("WindDirY"), -1100, 1650));
 			FString Fade = Variety.Name == FName(TEXT("near"))
 				? FString::Printf(TEXT("1-smoothstep(%.3f,%.3f,distance(Root,Eye))"), float(Variety.StartCullCm), float(Variety.EndCullCm))
 				: Variety.AppearFullCm > Variety.AppearFromCm
 				? FString::Printf(TEXT("saturate((distance(Here, Eye) - %.3f) / %.3f)"), Variety.AppearFromCm, Variety.AppearFullCm - Variety.AppearFromCm)
 				: TEXT("1.0");
+			if (Variety.Name != FName(TEXT("near")))
+			{
+				// Each tuft sinks away at a distance of its own, spread over the variety's whole fading range, so the
+				// grass thins out and no line shows where it ends.
+				Fade = FString::Printf(TEXT("(%s)*(1-smoothstep(0.82,1.0,distance(Root,Eye)/lerp(%.3f,%.3f,sqrt(Random))))"), *Fade,
+					float(Variety.StartCullCm), float(Variety.EndCullCm) * 0.98f);
+			}
 			float SteepFadeEndCm = float(Variety.EndCullCm);
 			for (const FTuftVariety& Clump : Manifest.Turf.Varieties)
 			{
@@ -2059,18 +2140,28 @@ return lerp(EVEN(UV),varied,blend);
 			Offset->Code = TEXT("float reach=distance(Root,Eye); float fade = ") + Fade + TEXT("; float spread = ") + StatureSpread + TEXT(R"(;
 float2 p = Root.xy;
 float relief = 0.65*sin(p.x*0.027+p.y*0.013)*sin(p.y*0.039-p.x*0.011);
-float sway=0;
-[branch] if(reach < 2200) {
-  float gust=0.55+0.25*sin(dot(p,float2(0.0008,0.0013))-Time*0.71)+0.2*sin(dot(p,float2(0.0031,-0.0017))+Time*1.13);
-  sway=sin(dot(p,float2(0.012,0.009))-Time*2.3)*gust*(1-smoothstep(1200,2200,reach));
+// Wind over short grass: the air leans a patch over a little and lets go, no two patches together, while every
+// blade trembles at its own rate from its own start. Nothing travels across the lawn as a wave.
+float2 sway=0;
+[branch] if(reach < 3500 && WindSpeed > 0.05) {
+  float own=frac(Seed.g*13.7+Random*3.3), other=frac(Seed.g*29.1+Random*7.7);
+  float2 patch=p/520.0; float2 pi=floor(patch), pf=frac(patch); pf=pf*pf*(3-2*pf);
+  #define GH(q) (0.5+0.5*sin(Time*(0.35+0.5*frac(sin(dot(q,float2(41.3,289.1)))*43758.5453))+6.2831853*frac(sin(dot(q,float2(269.5,183.3)))*43758.5453)))
+  float gust=lerp(lerp(GH(pi),GH(pi+float2(1,0)),pf.x),lerp(GH(pi+float2(0,1)),GH(pi+float2(1,1)),pf.x),pf.y);
+  #undef GH
+  float force=saturate(WindSpeed/12.0);
+  float tremble=sin(Time*(3.0+5.0*own)+6.2831853*other)*(0.35+0.65*gust);
+  float2 downwind=float2(WindDirX,WindDirY);
+  sway=(downwind*(1.5*gust*(0.6+0.8*own)+0.5*tremble)+float2(-downwind.y,downwind.x)*0.35*sin(Time*(2.1+3.7*other)+6.2831853*own))
+    *force*1.6*(1-smoothstep(1800,3500,reach));
 }
 float tip = Along.r*Along.r;
 float bendAngle=6.2831853*frac(Seed.g*7.13+Random);
 float2 lean=lerp(0.25,3.0,frac(Seed.g*17.31+Random*0.61803399))*float2(cos(bendAngle),sin(bendAngle));
 float stature=clamp(Growth.b*2*spread,0.45,1.8);
 )") + WornShape + TEXT(R"(
-return ((float3((float2(1.6,0.65)*sway+lean)*tip,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
-)") + (Variety.Name == FName(TEXT("near")) ? TEXT(";\n") : TEXT("*(1-smoothstep(2200,2500,reach));\n"));
+return ((float3((sway+lean)*tip,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
+;)");
 			UMaterialExpression* FinalOffset = Offset;
 			if (Variety.Name == FName(TEXT("near")) && (FallbackWeights || StreetscapeMask))
 			{
@@ -2128,6 +2219,12 @@ return ((float3((float2(1.6,0.65)*sway+lean)*tip,0) + float3(0,0,(Here.z-BladeRo
 		const TArray<FLayer>& Layers, const TArray<ULandscapeGrassType*>& GrassTypes, TArray<UPackage*>& Packages)
 	{
 		UMaterial* Material = NewAsset<UMaterial>(TEXT("M_Ground"), Packages);
+		// Aerial pictures decide where each surface lies and are never drawn, near or far: what shows is the
+		// surfaces' own materials. The survey's colour, detail and grain are pictures too.
+		Ratio = nullptr;
+		Survey = nullptr;
+		OrthoColour = nullptr;
+		Grain = nullptr;
 		UMaterialExpressionWorldPosition* GroundPosition = Node<UMaterialExpressionWorldPosition>(Material, -1500, 300);
 		GroundPosition->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
 		UMaterialExpressionCameraPositionWS* GroundEye = Node<UMaterialExpressionCameraPositionWS>(Material, -1500, 400);
@@ -2141,7 +2238,7 @@ return ((float3((float2(1.6,0.65)*sway+lean)*tip,0) + float3(0,0,(Here.z-BladeRo
 		FCustomInput& PhotoCamera = PhotoShare->Inputs.AddDefaulted_GetRef();
 		PhotoCamera.InputName = TEXT("Eye");
 		PhotoCamera.Input.Connect(0, GroundEye);
-		PhotoShare->Code = TEXT("return lerp(0.15,1.0,smoothstep(2000,10000,distance(Here,Eye)));");
+		PhotoShare->Code = TEXT("return 0;");
 		UMaterialExpressionMultiply* MacroAlbedo = Node<UMaterialExpressionMultiply>(Material, -700, 0);
 		MacroAlbedo->A.Connect(0, Sample(Material, Macro, Quads, SAMPLERTYPE_Color, 0));
 		MacroAlbedo->ConstB = AlbedoScale;
@@ -2510,7 +2607,7 @@ return float4(dx,dy);
 		FCustomInput& EyeInput = DetailShare->Inputs.AddDefaulted_GetRef();
 		EyeInput.InputName = TEXT("Eye");
 		EyeInput.Input.Connect(0, GroundEye);
-		DetailShare->Code = TEXT("return lerp(1.0,0.2,smoothstep(1500.0,10000.0,distance(Here,Eye)));");
+		DetailShare->Code = TEXT("return lerp(1.0,0.8,smoothstep(1500.0,10000.0,distance(Here,Eye)));");
 		int32 Row = 0;
 		for (const FLayer& Layer : Layers)
 		{
@@ -2655,10 +2752,11 @@ float broad; VN(Here.xy/640.0,broad);
 float2 turned=float2(Here.x*0.8-Here.y*0.6,Here.x*0.6+Here.y*0.8);
 float mid; VN(turned/170.0,mid);
 float fine; VN(turned/43.0+5.0,fine);
+float wide; VN(turned/2600.0+11.0,wide);
 #undef VN
 #undef H
-float damp=broad*0.5+mid*0.32+fine*0.18-0.5;
-return Base*(1-0.34*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(damp*2));)");
+float damp=broad*0.36+wide*0.24+mid*0.25+fine*0.15-0.5;
+return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(damp*2));)");
 				LayerBase = Uneven;
 			}
 			Albedo->A.Connect(0, LayerBase);
@@ -2941,8 +3039,7 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 		Matt->ConstB = 1.0f;
 		Matt->Alpha.Connect(0, Rough);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Matt, TEXT(""), MP_Roughness);
-		UMaterialExpressionConstant* GroundSpecular = Node<UMaterialExpressionConstant>(Material, 300, 400);
-		GroundSpecular->R = 0.3f;
+		UMaterialExpression* GroundSpecular = MattWithDistance(Material, GroundPosition, GroundEye, 0.3f, 0.05f, 400, 4000, 300, 400);
 		UMaterialEditingLibrary::ConnectMaterialProperty(GroundSpecular, TEXT(""), MP_Specular);
 		if (GrassSharp)
 		{
@@ -3046,28 +3143,29 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 		Albedo->ConstB = AlbedoScale;
 		if (bGeometry)
 		{
-			auto* Image = Node<UMaterialExpressionTextureSample>(Material, -600, 0);
-			Image->Texture = Colour;
-			Image->SamplerType = SAMPLERTYPE_Color;
-			Image->SamplerSource = SSM_Clamp_WorldGroupSettings;
 			auto* Face = Node<UMaterialExpressionVertexColor>(Material, -600, 150);
-			Albedo->A.Connect(0, Image);
-			// A roof or crown has a measured median. A bright boundary pixel in the aerial image
-			// should tint the object, not replace its finish with the pavement next to it.
-			auto* Share = Node<UMaterialExpressionMultiply>(Material, -400, 150);
-			Share->A.Connect(4, Face);
-			Share->ConstB = 0.2f;
-			auto* Surface = Node<UMaterialExpressionLinearInterpolate>(Material, -200, 50);
-			Surface->A.Connect(0, Face);
-			Surface->B.Connect(0, Albedo);
-			Surface->Alpha.Connect(0, Share);
-			UMaterialEditingLibrary::ConnectMaterialProperty(Surface, TEXT(""), MP_BaseColor);
+			UMaterialEditingLibrary::ConnectMaterialProperty(Face, TEXT(""), MP_BaseColor);
 		}
 		else
 		{
 			Albedo->A.Connect(0, Sample(Material, Colour, Quads, SAMPLERTYPE_Color, 0));
-			UMaterialEditingLibrary::ConnectMaterialProperty(Albedo, TEXT(""), MP_BaseColor);
+			// The map says which surface lies where; its unevenness is made here, at every size a pixel can show.
+			auto* Ground = Node<UMaterialExpressionCustom>(Material, -100, 0);
+			Ground->OutputType = CMOT_Float3;
+			Ground->Inputs.Empty();
+			FCustomInput& Plain = Ground->Inputs.AddDefaulted_GetRef();
+			Plain.InputName = TEXT("Plain");
+			Plain.Input.Connect(0, Albedo);
+			FCustomInput& Here = Ground->Inputs.AddDefaulted_GetRef();
+			Here.InputName = TEXT("Here");
+			Here.Input.Connect(0, Node<UMaterialExpressionWorldPosition>(Material, -400, 100));
+			Ground->Code = TEXT("float2 metres=Here.xy*0.01;\n") + UnevenCode(TEXT("float3(1.6,7.0,31.0)"), TEXT("float3(0.40,0.30,0.24)"))
+				+ TEXT("float green=saturate((Plain.g-max(Plain.r,Plain.b))/max(Plain.g,1e-3)*5); return Plain*(1+uneven*lerp(0.5,1.0,green))*lerp(float3(1,1,1),float3(1.05,1.0,0.9),green*saturate(0.5+uneven*1.5));");
+			UMaterialEditingLibrary::ConnectMaterialProperty(Ground, TEXT(""), MP_BaseColor);
 		}
+		UMaterialExpressionConstant* Matt = Node<UMaterialExpressionConstant>(Material, -300, 300);
+		Matt->R = 0.05f;
+		UMaterialEditingLibrary::ConnectMaterialProperty(Matt, TEXT(""), MP_Specular);
 		UMaterialExpressionConstant* Roughness = Node<UMaterialExpressionConstant>(Material, -300, 200);
 		Roughness->R = 0.9f;
 		UMaterialEditingLibrary::ConnectMaterialProperty(Roughness, TEXT(""), MP_Roughness);
@@ -4037,8 +4135,8 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 			Variety.GrassDensity = FPerPlatformFloat(Tuft.DensityPer100M2);
 			Variety.StartCullDistance = FPerPlatformInt(Tuft.StartCullCm);
 			Variety.EndCullDistance = FPerPlatformInt(Tuft.EndCullCm);
-			// The near material must retain its collapse until the instance is culled, including scaled cull distances.
-			Variety.InstanceWorldPositionOffsetDisableDistance = Tuft.Name == FName(TEXT("near")) ? 0 : 2500;
+			// The materials sink a tuft into the ground before it is culled, so they must act at every distance.
+			Variety.InstanceWorldPositionOffsetDisableDistance = 0;
 			Variety.Scaling = EGrassScaling::Uniform;
 			Variety.ScaleX = FFloatInterval(Tuft.ScaleMin, Tuft.ScaleMax);
 			Variety.bCastDynamicShadow = Tuft.bCastsShadow;

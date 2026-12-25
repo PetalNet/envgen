@@ -235,7 +235,7 @@ NEAR = {"leaf_area_index": 2.0, "blades": 66, "blade_width_cm": [0.29, 0.51], "r
         "blade_shape": {"kind": "bent", "peak_height_factor": [0.25, 0.60],
                         "span_height_ratio": [0.45, 1.20], "arch": [0.05, 0.45],
                         "tip_twist_magnitude_deg": [25.0, 75.0], "cup_depth_half_width": [0.18, 0.36]}}
-CLUMP = {"leaf_area_index": 0.2, "blades": 24, "radius_cm": 22.5, "start_cull_cm": 2500, "end_cull_cm": 6500,
+CLUMP = {"leaf_area_index": 0.2, "blades": 24, "radius_cm": 22.5, "start_cull_cm": 3000, "end_cull_cm": 9000,
          "appear_cm": [800, 1500]}
 TALL = {"leaf_area_index": 0.02, "blades": 8, "radius_cm": 6.0, "start_cull_cm": 2500, "end_cull_cm": 5000}
 CASTS_SHADOW = {"near": True, "clump": False, "tall": False}
@@ -322,9 +322,9 @@ def describe() -> dict:
             {
                 "name": "broadleaf", "blades": 3, "radius_cm": 4.0, "height_cm": [2.0, 4.0],
                 "height_source": "prior: clover-like broadleaf weeds, not a species identified in the imagery",
-                "blade_width_cm": [2.0, 3.0], "leaf_area_index": 0.004,
-                "density_per_100m2": 60.0, "scale": [0.7, 1.3], "start_cull_cm": 400,
-                "end_cull_cm": 800, "appear_cm": [0, 0], "casts_shadow": False,
+                "blade_width_cm": [1.0, 1.8], "leaf_area_index": 0.004,
+                "density_per_100m2": 60.0, "scale": [0.6, 1.2], "start_cull_cm": 800,
+                "end_cull_cm": 2600, "appear_cm": [0, 0], "casts_shadow": False,
             },
         ],
         "root_shade": ROOT_SHADE,
