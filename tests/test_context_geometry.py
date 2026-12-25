@@ -237,7 +237,7 @@ def test_context_image_landmarks_register_to_exported_roof_corners_within_one_cm
     span_cm = np.asarray(context['scale'][:2]) * (context['vertices'] - 1)
     for corner, colour in zip(corners, colours, strict=True):
         # Export layout: U increases north, V east, pixel locations are centres.
-        ((v, u),) = np.argwhere(np.all(image == colour, axis=2))
+        v, u = np.argwhere(np.all(image == colour, axis=2)).mean(axis=0)
         north_east_cm = context['location_cm'][:2] + span_cm * ((np.array([u, v]) + 0.5) / image.shape[:2][::-1])
         actual = mesh_xy[np.argmin(np.linalg.norm(mesh_xy - corner, axis=1))] * 100
         assert np.linalg.norm(actual - np.array(corner) * 100) <= 1

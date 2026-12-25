@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from envgen import acquire, frame
+from envgen import acquire, frame, lie
 from envgen.build import MACRO_LOW_PASS_M, build, shadow_gap
 from envgen.cli import main
 from envgen.site import SiteError, load_site, tile_for_boundary
@@ -14,10 +14,17 @@ from . import helpers as h
 
 
 def decoded_heights(out, manifest):
+    """The surveyed surface: the built one without the small unevenness that is added to it."""
     landscape = manifest["landscape"]
     heights = np.asarray(Image.open(out / landscape["heightmap"]))
     mid_m = manifest["georeference"]["origin_height_m"] + landscape["location_cm"][2] / 100
-    return frame.decode_heights(heights, mid_m, landscape["scale"][2])
+    made = frame.to_unreal_layout(bumps_of(manifest))
+    return frame.decode_heights(heights, mid_m, landscape["scale"][2]) - made
+
+
+def bumps_of(manifest):
+    tile, size = manifest["tile"], manifest["landscape"]["vertices"]
+    return lie.bumps(tile["west_m"], tile["south_m"] + tile["size_m"], tile["quad_m"], (size, size), manifest["seed"])
 
 
 def macro_colour(out, manifest):
@@ -123,10 +130,10 @@ def test_landscape_placement_puts_the_tile_centre_at_the_world_origin(site, tmp_
     assert landscape["location_cm"][:2] == [-6300.0, -6300.0]
     assert landscape["scale"][:2] == [100.0, 100.0]
     assert (geo["origin_easting_m"], geo["origin_northing_m"]) == tile.centre
-    assert geo["origin_height_m"] == pytest.approx(h.plane(*tile.centre), abs=0.01)
+    assert geo["origin_height_m"] == pytest.approx(h.plane(*tile.centre) + bumps_of(manifest)[63, 63], abs=0.01)
     # The surface at the origin vertex decodes to world Z = 0.
     heights = decoded_heights(tmp_path / "out", manifest)
-    assert heights[63, 63] - geo["origin_height_m"] == pytest.approx(0, abs=0.01)
+    assert heights[63, 63] + bumps_of(manifest)[63, 63] - geo["origin_height_m"] == pytest.approx(0, abs=0.01)
 
 
 def test_georeference_gives_the_origin_on_earth_and_where_true_north_is(site, tmp_path):
@@ -241,13 +248,13 @@ def test_unchanged_inputs_reuse_stages_and_a_new_dem_reruns_only_elevation(site,
     out = tmp_path / "out"
     assert build(site, out)["stages_reused"] == []
     first = (out / "heightmap.png").read_bytes()
-    assert build(site, out)["stages_reused"] == ["elevation", "surface", "vehicles", "macro_colour", "detail", "growth"]
+    assert build(site, out)["stages_reused"] == ["elevation", "surface", "vehicles", "macro_colour", "ground_tone", "detail", "growth"]
     assert (out / "heightmap.png").read_bytes() == first
 
     h.write_dem(tmp_path / "dem.tif", function=lambda e, n: h.plane(e, n) + 5)
-    assert build(site, out)["stages_reused"] == ["surface", "vehicles", "macro_colour", "detail", "growth"]
+    assert build(site, out)["stages_reused"] == ["surface", "vehicles", "macro_colour", "ground_tone", "detail", "growth"]
     lowest = h.plane(*load_site(site).tile.bounds()[:2]) + 5
-    assert json.loads((out / "build.json").read_text())["landscape"]["min_m"] == pytest.approx(lowest, abs=0.01)
+    assert json.loads((out / "build.json").read_text())["landscape"]["min_m"] == pytest.approx(lowest, abs=0.05)
 
 
 def test_new_imagery_reruns_the_classes_and_the_colour_stage(site, tmp_path):

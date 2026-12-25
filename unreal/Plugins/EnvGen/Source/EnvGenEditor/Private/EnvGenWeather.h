@@ -25,3 +25,9 @@ UMaterialInterface* EnvGenSeasonalLeaf(UMaterialInterface* Leaf);
  * falls and drifts with the wind, and is as dense as the Rainfall and Snowfall scalars say. Nothing shows at zero.
  */
 void EnvGenAddPrecipitation(UWorld* World);
+
+/** The name of the node in a material that says how far, in cm, each place lies below the brim of the hollow it is in. */
+inline const TCHAR* EnvGenLowDesc() { return TEXT("EnvGenLow"); }
+
+/** The map that marks in the earth are drawn into, one for a project, saved with its shared content. */
+class UTextureRenderTarget2D* EnvGenTracksMap();

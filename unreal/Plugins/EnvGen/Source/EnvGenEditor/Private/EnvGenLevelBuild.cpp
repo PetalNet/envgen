@@ -1,4 +1,5 @@
 #include "EnvGenLevelBuild.h"
+#include "EnvGenPavingWear.h"
 #include "EnvGenPaths.h"
 #include "EnvGenWeather.h"
 #include "EnvGenAtmosphere.h"
@@ -19,6 +20,8 @@
 #include "Engine/World.h"
 #include "EnvGenGameMode.h"
 #include "EnvGenEnvironment.h"
+#include "EnvGenTracks.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "EnvGenSiteInfo.h"
 #include "FileHelpers.h"
 #include "GameFramework/PlayerStart.h"
@@ -275,6 +278,10 @@ namespace
 		// The photo's fine detail as a ratio to the macro colour: file, and how 8 bits map to a power of two.
 		FString RatioFile;
 		FString StreetscapeMaskFile;
+		// How deep rain can stand, by place.
+		FString BasinsFile;
+		double BasinsFullCm = 10;
+		UTexture2D* Basins = nullptr;
 		double RatioLog2Range = 1, RatioZero = 127;
 		// The centimetre-scale grain of grass, measured from a survey orthophoto: file, how 8 bits map to a power of two,
 		// and how much ground one repeat covers.
@@ -298,6 +305,8 @@ namespace
 		TOptional<FSurface> Surround;
 		FString GeometryColourFile;
 		TArray<FLayer> Layers;
+		// The stone that shows where paving has broken up: a scan like a class's, without a weightmap.
+		TArray<FLayer> Rubble;
 		TArray<FCheckPoint> CheckPoints;
 		FEnvGenLighting Lighting;
 		// Photo colour in linear light times this is albedo; fitted to surfaces of known reflectance.
@@ -394,6 +403,8 @@ namespace
 		}
 		Out.Directory = FPaths::GetPath(Path);
 		Out.Tile = ReadSurface(**Landscape, (*Macro)->GetStringField(TEXT("file")));
+		(*Landscape)->TryGetStringField(TEXT("basins"), Out.BasinsFile);
+		(*Landscape)->TryGetNumberField(TEXT("basins_full_cm"), Out.BasinsFullCm);
 		const TSharedPtr<FJsonObject>* Context = nullptr;
 		if (Root->TryGetObjectField(TEXT("context"), Context))
 		{
@@ -1444,6 +1455,23 @@ float uneven=0;
 	UMaterialExpression* NearSurfaceWeights(UMaterial* Material, UMaterialExpression* Coords, UTexture2D* RootBoundary,
 		UTexture2D* FallbackWeights, const FManifest& Manifest)
 	{
+		// No real edge between turf and paving is a drawn curve: grass creeps over in one place and is trodden back in
+		// the next, by a hand's width. Ground and blades both read the boundary here, so they keep to the same line.
+		UMaterialExpressionCustom* Worn = Node<UMaterialExpressionCustom>(Material, -1100, 1700);
+		Worn->OutputType = CMOT_Float2;
+		Worn->Inputs.Empty();
+		FCustomInput& WornInput = Worn->Inputs.AddDefaulted_GetRef();
+		WornInput.InputName = TEXT("UV");
+		WornInput.Input.Connect(0, Coords);
+		Worn->Code = FString::Printf(TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float2 m=UV*%.6f;
+float a; VN(m/0.37+3.0,a); float b; VN(m/0.37+57.0,b);
+float c; VN(m/1.7+19.0,c); float d; VN(m/1.7+83.0,d);
+#undef VN
+#undef H
+return UV+((float2(a,b)-0.5)*0.11+(float2(c,d)-0.5)*0.17)/%.6f;)"), Manifest.TileSizeCm / 100, Manifest.TileSizeCm / 100);
+		Coords = Worn;
 		UMaterialExpressionTextureSample* FallbackAt = Node<UMaterialExpressionTextureSample>(Material, -900, 1700);
 		FallbackAt->Texture = FallbackWeights;
 		FallbackAt->SamplerType = SAMPLERTYPE_LinearColor;
@@ -1657,6 +1685,65 @@ float uneven=0;
 	}
 
 	/** A tuft of tapered, leaning blades, base at the origin, as geometry so it casts and takes light like turf. */
+	/** Weeds and fallen leaves: a few flat pieces close to the ground, not blades. */
+	bool LiesFlat(FName Variety)
+	{
+		return Variety == FName(TEXT("broadleaf")) || Variety == FName(TEXT("litter"));
+	}
+
+	/** Fallen leaves and a twig or two, lying at every angle on top of the sward and curled as they dried. */
+	void AddLitter(FMeshDescription& Description, FPolygonGroupID Group, const FTuftVariety& Variety, FRandomStream& Random)
+	{
+		FStaticMeshAttributes Attributes(Description);
+		auto Positions = Attributes.GetVertexPositions();
+		auto Normals = Attributes.GetVertexInstanceNormals();
+		auto Uvs = Attributes.GetVertexInstanceUVs();
+		auto Colours = Attributes.GetVertexInstanceColors();
+		for (int32 Piece = 0; Piece < Variety.Blades; ++Piece)
+		{
+			const bool bTwig = Piece % 7 == 6;
+			const float Around = Random.FRand() * 2 * PI, Facing = Random.FRand() * 2 * PI;
+			const FVector2f At = FVector2f(FMath::Cos(Around), FMath::Sin(Around)) * FMath::Sqrt(Random.FRand()) * Variety.RadiusCm;
+			const FVector3f Along = FVector3f(FMath::Cos(Facing), FMath::Sin(Facing), Random.FRandRange(-0.35f, 0.35f)).GetSafeNormal();
+			const FVector3f Across = FVector3f(-Along.Y, Along.X, Random.FRandRange(-0.4f, 0.4f)).GetSafeNormal();
+			const FVector3f Up = FVector3f::CrossProduct(Along, Across).GetSafeNormal();
+			const float Width = Random.FRandRange(Variety.WidthMinCm, Variety.WidthMaxCm);
+			const float Length = bTwig ? Width * Random.FRandRange(2.5f, 5.f) : Width * Random.FRandRange(1.2f, 1.7f);
+			const float Half = bTwig ? 0.22f : Width / 2, Curl = bTwig ? 0.1f : Width * Random.FRandRange(0.08f, 0.35f);
+			const FVector3f Centre(At.X, At.Y, Random.FRandRange(Variety.HeightMinCm, Variety.HeightMaxCm));
+			// Multiplies the lawn's own green into tan, brown and the odd leaf still half green.
+			const float Age = Random.FRand();
+			const FLinearColor Own = bTwig ? FLinearColor(0.95f, 0.62f, 0.75f)
+				: FMath::Lerp(FLinearColor(1.15f, 0.95f, 0.7f), FLinearColor(2.3f, 1.25f, 1.1f), Age) * Random.FRandRange(0.7f, 1.1f);
+			const auto Vertex = [&](float T, float Side, float Lift)
+			{
+				const FVertexID Id = Description.CreateVertex();
+				Positions[Id] = Centre + Along * ((T - 0.5f) * Length) + Across * (Side * Half) + Up * (Lift * Curl);
+				const FVertexInstanceID Instance = Description.CreateVertexInstance(Id);
+				Normals[Instance] = (FVector3f(0, 0, 1) + Across * (Side * -0.5f)).GetSafeNormal();
+				Uvs.Set(Instance, 0, FVector2f(Side * 0.5f + 0.5f, T));
+				Uvs.Set(Instance, 1, FVector2f(0, 0));
+				Uvs.Set(Instance, 2, FVector2f(Own.R, Own.G));
+				Uvs.Set(Instance, 3, FVector2f(Own.B, Age));
+				const float Shade = Side == 0 ? 0.7f : 1.f;
+				Colours[Instance] = FVector4f(Shade, Shade, Shade, 1);
+				return Instance;
+			};
+			// A leaf outline of six points about a midrib; a twig is the same shape drawn thin.
+			const float Outline[][2] = {{0.f, 0.f}, {0.22f, 0.72f}, {0.5f, 1.f}, {0.8f, 0.55f}, {1.f, 0.f}};
+			for (const float Side : {-1.f, 1.f})
+			{
+				for (int32 Step = 0; Step < 4; ++Step)
+				{
+					const auto Rib = [&](int32 I) { return Vertex(Outline[I][0], 0, FMath::Square(Outline[I][0] * 2 - 1)); };
+					const auto Rim = [&](int32 I) { return Vertex(Outline[I][0], Side * Outline[I][1], FMath::Square(Outline[I][0] * 2 - 1) + Outline[I][1]); };
+					if (Step > 0) Description.CreatePolygon(Group, {Rib(Step), Rim(Step), Rim(Step + 1)});
+					if (Step < 3) Description.CreatePolygon(Group, {Rib(Step), Rim(Step + 1), Rib(Step + 1)});
+				}
+			}
+		}
+	}
+
 	UStaticMesh* MakeGrassTuft(UMaterial* Material, const FTuftVariety& Variety, const TArray<FLinearColor>& BladeColours, int32 Index, TArray<UPackage*>& Packages)
 	{
 		UStaticMesh* Mesh = NewAsset<UStaticMesh>(TEXT("SM_GrassTuft_") + Variety.Name.ToString(), Packages);
@@ -1674,13 +1761,17 @@ float uneven=0;
 		// 8 bits and holds how far up the blade a point is, and the mesh build writes its own unwrap into the second.
 		const bool bNear = Variety.Name == FName(TEXT("near"));
 		const bool bCuppedNear = bNear && Variety.BentShape.IsSet() && Variety.BentShape->Section.IsSet();
-		Uvs.SetNumChannels(bNear || Variety.Name == FName(TEXT("broadleaf")) ? 4 : 5);
+		Uvs.SetNumChannels(bNear || LiesFlat(Variety.Name) ? 4 : 5);
 		FRandomStream Random(7 + Index);
 		FRandomStream ShapeRandom(7919 + Index);
 		float MaxVertexDistance = 0, MaxBladeDistance = 0, MaxSpan = 0;
 		double ReferenceAreaSum = 0, RawAreaSum = 0, ActualAreaSum = 0;
 		constexpr int32 Segments = 3;
-		if (Variety.Name == FName(TEXT("broadleaf")))
+		if (Variety.Name == FName(TEXT("litter")))
+		{
+			AddLitter(Description, Group, Variety, ShapeRandom);
+		}
+		else if (LiesFlat(Variety.Name))
 		{
 			for (int32 Leaf = 0; Leaf < 3; ++Leaf)
 			{
@@ -1718,7 +1809,7 @@ float uneven=0;
 		TArray<FGrassBlade> Blades;
 		for (int32 Blade = 0; Blade < Variety.Blades; ++Blade)
 		{
-			if (Variety.Name == FName(TEXT("broadleaf")))
+			if (LiesFlat(Variety.Name))
 			{
 				break;
 			}
@@ -1917,7 +2008,7 @@ float uneven=0;
 		Root->TransformSourceType = Variety.Name == FName(TEXT("near")) ? TRANSFORMPOSSOURCE_Instance : TRANSFORMPOSSOURCE_Local;
 		Root->TransformType = TRANSFORMPOSSOURCE_World;
 		UMaterialExpression* BladeRoot = Root;
-		if (Variety.Name != FName(TEXT("broadleaf")))
+		if (!LiesFlat(Variety.Name))
 		{
 			UMaterialExpressionTextureCoordinate* BladeRootUv = Node<UMaterialExpressionTextureCoordinate>(Material, -1500, 1600);
 			// Nanite supports four UV channels; near roots use the otherwise unread surface UV0.
@@ -2011,11 +2102,41 @@ float uneven=0;
 			Input.InputName = Pair.Key;
 			Input.Input.Connect(0, Pair.Value);
 		}
-		RootColour->Code = TEXT("return lerp(Ground,Blade,smoothstep(0,0.25,Along.r));");
+		if (!LiesFlat(Variety.Name))
+		{
+			// Colour goes by patches too: some lush and blue-green, some yellowed, some half dead. Worked out at the root.
+			UMaterialExpressionCustom* PatchTone = Node<UMaterialExpressionCustom>(Material, -650, -450);
+			PatchTone->OutputType = CMOT_Float2;
+			PatchTone->Inputs.Empty();
+			FCustomInput& RootAt = PatchTone->Inputs.AddDefaulted_GetRef();
+			RootAt.InputName = TEXT("Root");
+			RootAt.Input.Connect(0, BladeRoot);
+			PatchTone->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float a; VN(Root.xy/38.0,a); float b; VN(Root.xy/210.0+9.0,b); float c; VN(Root.xy/47.0+71.0,c); float d; VN(Root.xy/540.0+33.0,d);
+#undef VN
+#undef H
+return float2(a*0.55+b*0.45,smoothstep(0.62,0.86,c*0.55+d*0.45));)");
+			UMaterialExpressionVertexInterpolator* ToneAt = Node<UMaterialExpressionVertexInterpolator>(Material, -500, -450);
+			ToneAt->Input.Connect(0, PatchTone);
+			FCustomInput& ToneInput = RootColour->Inputs.AddDefaulted_GetRef();
+			ToneInput.InputName = TEXT("Tone");
+			ToneInput.Input.Connect(0, ToneAt);
+			RootColour->Code = TEXT("float3 tint=lerp(float3(0.74,0.84,0.86),float3(1.26,1.14,0.96),Tone.x); float luma=dot(Blade,float3(0.3,0.6,0.1)); float3 own=lerp(Blade*tint,luma*float3(1.75,1.35,0.72),Tone.y*0.65); return lerp(Ground,own,smoothstep(0,0.25,Along.r));");
+		}
+		else RootColour->Code = TEXT("return lerp(Ground,Blade,smoothstep(0,0.25,Along.r));");
 		UMaterialEditingLibrary::ConnectMaterialProperty(RootColour, TEXT(""), MP_BaseColor);
 		UMaterialExpressionMultiply* Transmitted = Node<UMaterialExpressionMultiply>(Material, 100, 150);
 		Transmitted->A.Connect(0, RootColour);
-		Transmitted->ConstB = 0.45f;
+		// Light comes through the thin upper blade, not the sheath at its foot.
+		UMaterialExpressionCustom* Thin = Node<UMaterialExpressionCustom>(Material, 0, 200);
+		Thin->OutputType = CMOT_Float1;
+		Thin->Inputs.Empty();
+		FCustomInput& ThinAlong = Thin->Inputs.AddDefaulted_GetRef();
+		ThinAlong.InputName = TEXT("Along");
+		ThinAlong.Input.Connect(0, Along);
+		Thin->Code = TEXT("return lerp(0.12,0.62,smoothstep(0.05,0.65,Along.r));");
+		Transmitted->B.Connect(0, Thin);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Transmitted, TEXT(""), MP_SubsurfaceColor);
 		UMaterialExpressionLinearInterpolate* Occlusion = Node<UMaterialExpressionLinearInterpolate>(Material, 100, 250);
 		Occlusion->ConstA = 0.4f;
@@ -2033,12 +2154,30 @@ float uneven=0;
 		VertexNormal.InputName = TEXT("N");
 		VertexNormal.Input.Connect(0, BladeNormal);
 		// Keep the near leaves' authored light response; retain the distant canopy's existing lighting.
+		// Each near blade catches the light its own way; with distance they come to share their clump's soft light,
+		// which is what the eye sees there and does not sparkle.
+		for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), Place), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Eye"), ColourEye)})
+		{
+			FCustomInput& Input = RoundedNormal->Inputs.AddDefaulted_GetRef();
+			Input.InputName = Pair.Key;
+			Input.Input.Connect(0, Pair.Value);
+		}
 		RoundedNormal->Code = Variety.Name == FName(TEXT("near"))
-			? TEXT("return normalize(N);")
+			? TEXT("float3 n=normalize(N), soft=n; soft.z=abs(soft.z); soft=normalize(lerp(float3(0,0,1),soft,0.45)); return normalize(lerp(n,soft,smoothstep(250,1100,distance(Here,Eye))));")
 			: TEXT("float3 n=normalize(N); n.z=abs(n.z); return normalize(lerp(float3(0,0,1),n,0.45));");
 		UMaterialEditingLibrary::ConnectMaterialProperty(RoundedNormal, TEXT(""), MP_Normal);
-		UMaterialExpressionConstant* Roughness = Node<UMaterialExpressionConstant>(Material, -200, 300);
-		Roughness->R = 0.6f;
+		// A blade is waxy above and dull at the foot, streaked along its length, and each a little different.
+		UMaterialExpressionCustom* Roughness = Node<UMaterialExpressionCustom>(Material, -200, 300);
+		Roughness->OutputType = CMOT_Float1;
+		Roughness->Inputs.Empty();
+		for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), Place), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Eye"), ColourEye),
+			TPair<const TCHAR*, UMaterialExpression*>(TEXT("Along"), Along), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Seed"), Random)})
+		{
+			FCustomInput& Input = Roughness->Inputs.AddDefaulted_GetRef();
+			Input.InputName = Pair.Key;
+			Input.Input.Connect(0, Pair.Value);
+		}
+		Roughness->Code = TEXT("float own=frac(Seed*7.31); return lerp(lerp(0.72,0.40+0.16*own,smoothstep(0.1,0.7,Along.r)),0.72,smoothstep(300,1500,distance(Here,Eye)));");
 		UMaterialEditingLibrary::ConnectMaterialProperty(Roughness, TEXT(""), MP_Roughness);
 		if (Growth)
 		{
@@ -2128,11 +2267,11 @@ float uneven=0;
 					float(Variety.StartCullCm), SteepFadeEndCm, SteepFadeEndCm, float(Variety.EndCullCm),
 					Manifest.Turf.GrazingViewSineStart, Manifest.Turf.GrazingViewSineEnd);
 			}
-			const FString StatureSpread = Variety.Name == FName(TEXT("broadleaf"))
+			const FString StatureSpread = LiesFlat(Variety.Name)
 				? TEXT("lerp(0.75,1.25,Random)")
 				: TEXT("lerp(0.85,1.2,frac(Seed.g+Random*1.61803399))");
 			FString WornShape;
-			if (Condition && Lawn.DeadMasks && !Manifest.Turf.FieldMix.IsEmpty() && Variety.Name != FName(TEXT("broadleaf")))
+			if (Condition && Lawn.DeadMasks && !Manifest.Turf.FieldMix.IsEmpty() && !LiesFlat(Variety.Name))
 			{
 				WornShape = FString::Printf(TEXT("float dead=lerp(lerp(DeadMasks.r,DeadMasks.g,Condition.r),DeadMasks.b,Condition.g); float close=1-smoothstep(%.3f,%.3f,reach); stature*=lerp(1,lerp(1,%.6f,Condition.r*dead),close);\n"), Manifest.Turf.CalibrationFadeStartCm, Manifest.Turf.CalibrationFadeEndCm, Manifest.Turf.DryHeightRatio);
 				if (Variety.Name == FName(TEXT("tall"))) WornShape += FString::Printf(TEXT("stature*=lerp(1,%.6f,Condition.g*close);\n"), Manifest.Turf.EdgeMowingHeightRatio);
@@ -2158,9 +2297,25 @@ float2 sway=0;
 float tip = Along.r*Along.r;
 float bendAngle=6.2831853*frac(Seed.g*7.13+Random);
 float2 lean=lerp(0.25,3.0,frac(Seed.g*17.31+Random*0.61803399))*float2(cos(bendAngle),sin(bendAngle));
-float stature=clamp(Growth.b*2*spread,0.45,1.8);
+// Grass grows in clumps, not blade by blade: each has its own height and its own way of leaning, and spreads a little
+// from its middle. Clumps are of every shape, a hand to a stride wide.
+float clumpHeight=1; float2 clumpLean=0;
+[branch] if(reach < 4500) {
+  float2 cp=p/34.0+0.35*float2(sin(p.y/61.0),sin(p.x/53.0)), cc=floor(cp); float best=9; float2 mid=0, id=0;
+  for(int cy=-1;cy<=1;cy++) for(int cx=-1;cx<=1;cx++) {
+    float2 at=cc+float2(cx,cy);
+    float2 h=frac(sin(float2(dot(at,float2(127.1,311.7)),dot(at,float2(269.5,183.3))))*43758.5453);
+    float dd=dot(at+h-cp,at+h-cp);
+    if(dd<best){best=dd;mid=cp-at-h;id=h;}
+  }
+  clumpHeight=lerp(0.62,1.42,id.x*id.x*0.6+id.y*0.4);
+  float turn=6.2831853*frac(id.x*5.3+id.y*3.1);
+  clumpLean=(float2(cos(turn),sin(turn))*1.5+mid*1.6)*(0.4+id.y);
+}
+lean+=clumpLean;
+float stature=clamp(Growth.b*2*spread*clumpHeight,0.40,2.0);
 )") + WornShape + TEXT(R"(
-return ((float3((sway+lean)*tip,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
+return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) ? TEXT("0.0") : TEXT("1.0")) + TEXT(R"(,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
 ;)");
 			UMaterialExpression* FinalOffset = Offset;
 			if (Variety.Name == FName(TEXT("near")) && (FallbackWeights || StreetscapeMask))
@@ -2694,43 +2849,17 @@ return float4(dx,dy);
 					Input.InputName = Pair.Key;
 					Input.Input.Connect(0, Pair.Value);
 				}
-				Worn->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(91.7,247.3)))*43758.5453)
-#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+				UMaterialExpressionLandscapeLayerSample* PavedShare = Node<UMaterialExpressionLandscapeLayerSample>(Material, -500, Y - 50);
+				PavedShare->ParameterName = Layer.Name;
+				PavedShare->PreviewWeight = 1;
+				FCustomInput& ShareInput = Worn->Inputs.AddDefaulted_GetRef();
+				ShareInput.InputName = TEXT("Share");
+				ShareInput.Input.Connect(0, PavedShare);
+				Worn->Code = FString(EnvGenPavingWear) + EnvGenPavingView + TEXT(R"(
 float luma=dot(Base,float3(0.2126,0.7152,0.0722));
 float3 grey=lerp(float3(luma,luma,luma),Base,0.25)*float3(1.0,1.0,1.03);
-float2 slab=floor(Here.xy/float2(730.0,1140.0)+float2(H(floor(Here.yy/1140.0)),0));
-float laid=H(slab)-0.5;
-float wear; VN(Here.xy/260.0,wear);
-float spot; VN(Here.xy/37.0,spot);
-float stain=smoothstep(0.80,0.95,spot)*smoothstep(0.45,0.7,wear);
-// Old paving cracks into plates a few metres across, more in some stretches than others; where a crew has been
-// round, the cracks are run over with a band of black sealant.
-float wa; VN(Here.xy/140.0+3.0,wa); float wb; VN(Here.xy/140.0+41.0,wb);
-float wc; VN(Here.xy/31.0+7.0,wc); float wd; VN(Here.xy/31.0+23.0,wd);
-float2 bent=Here.xy+float2(sin(Here.y/190.0),sin(Here.x/170.0))*45.0+(float2(wa,wb)-0.5)*90.0+(float2(wc,wd)-0.5)*14.0;
-float2 cell=floor(bent/350.0), within=frac(bent/350.0);
-float nearest=8, second=8;
-for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++)
-{
- float2 g=float2(x,y);
- float d=length(g+float2(H(cell+g),H(cell+g+17.3))-within);
- if (d<nearest) { second=nearest; nearest=d; } else if (d<second) { second=d; }
-}
-float edge=(second-nearest)*175.0;
-float pixel=max(length(ddx(Here.xy)),length(ddy(Here.xy)));
-float age; VN(Here.xy/2300.0+5.0,age);
-float seal; VN(Here.xy/900.0+9.0,seal);
-float sealed=smoothstep(0.70,0.76,seal);
-float width=lerp(0.6,2.2,sealed);
-// A crack runs a way and stops; only the sealed ones were followed end to end.
-float run; VN(Here.xy/120.0+13.0,run);
-float broken=lerp(smoothstep(0.42,0.52,run),1.0,sealed);
-float crack=(1-smoothstep(width-pixel,width+pixel,edge))*saturate(2.5*width/max(pixel,0.01))*smoothstep(0.5,0.66,age)*broken;
-// Along a crack the surface has taken in water and dirt, and is a shade darker for a hand's width either side.
-float damp=(1-smoothstep(0.0,10.0,edge))*smoothstep(0.5,0.66,age)*broken*saturate(20.0/max(pixel,0.01));
-#undef VN
-#undef H
-return grey*(1+laid*0.10+(wear-0.5)*0.16)*lerp(1.0,0.62,stain)*(1-0.05*damp)*lerp(1.0,lerp(0.55,0.3,sealed),crack);)");
+[branch] if (Share<0.02) return grey;
+return wear.Paving(grey,p,Share,pixel);)");
 				LayerBase = Worn;
 			}
 			else if (Layer.Name == SoilLayer)
@@ -2762,6 +2891,38 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 			Albedo->A.Connect(0, LayerBase);
 			Albedo->B.Connect(0, DetailAmount);
 			UMaterialExpression* SurfaceAlbedo = Albedo;
+			UMaterialExpression* BrokenShare = nullptr;
+			const float RubbleRepeat = float(Manifest.Rubble[0].Scan.SizeCm / QuadCm);
+			if (Layer.Name == PavedLayer)
+			{
+				UMaterialExpressionLandscapeLayerSample* PavedShare = Node<UMaterialExpressionLandscapeLayerSample>(Material, -500, Y + 50);
+				PavedShare->ParameterName = Layer.Name;
+				PavedShare->PreviewWeight = 1;
+				const auto Wear = [&](const TCHAR* Code, ECustomMaterialOutputType Type)
+				{
+					UMaterialExpressionCustom* Out = Node<UMaterialExpressionCustom>(Material, -100, Y + 50);
+					Out->OutputType = Type;
+					Out->Inputs.Empty();
+					for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Share"), PavedShare)})
+					{
+						FCustomInput& Input = Out->Inputs.AddDefaulted_GetRef();
+						Input.InputName = Pair.Key;
+						Input.Input.Connect(0, Pair.Value);
+					}
+					Out->Code = FString(EnvGenPavingWear) + Code;
+					return Out;
+				};
+				BrokenShare = Wear(TEXT("[branch] if (Share<0.02) return 0; return wear.Broken(Here.xy*0.01,Share);"), CMOT_Float1);
+				UMaterialExpressionCustom* Under = Wear(TEXT("return wear.Under(Stone,Here.xy*0.01);"), CMOT_Float3);
+				FCustomInput& Stone = Under->Inputs.AddDefaulted_GetRef();
+				Stone.InputName = TEXT("Stone");
+				Stone.Input.Connect(0, Sample(Material, Manifest.Rubble[0].Colour, RubbleRepeat, SAMPLERTYPE_Color, Y + 60));
+				UMaterialExpressionLinearInterpolate* Laid = Node<UMaterialExpressionLinearInterpolate>(Material, 0, Y + 50);
+				Laid->A.Connect(0, Albedo);
+				Laid->B.Connect(0, Under);
+				Laid->Alpha.Connect(0, BrokenShare);
+				SurfaceAlbedo = Laid;
+			}
 			if (Layer.Name == GrassLayer)
 			{
 				SurfaceAlbedo = LawnSurface(Material, Albedo, MacroAlbedo, Lawn, TileCoords, LawnBlend, Manifest);
@@ -2792,6 +2953,8 @@ float wood=1-smoothstep(0.16,0.26,Growth.b+edge*saturate(Growth.b*8)*saturate((0
 #undef H
 float luma=dot(Pattern,float3(0.3,0.6,0.1));
 float3 leaf=lerp(float3(0.060,0.050,0.038),float3(0.090,0.074,0.054),n)*clamp(1+(luma-1)*2.2,0.35,1.6);
+// Out in the open the bare places are trodden earth, not fallen leaves.
+leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
 // not the bright green of a lawn in the sun.
 float shaded=(1-smoothstep(0.40,0.45,Growth.b))*(1-wood);
@@ -2818,6 +2981,14 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 				}
 				FadeNormal->Code = TEXT("return normalize(lerp(Leaf,Scan,FarBlend));");
 				NormalNear = FadeNormal;
+			}
+			if (BrokenShare)
+			{
+				UMaterialExpressionLinearInterpolate* Stones = Node<UMaterialExpressionLinearInterpolate>(Material, 0, Y + 550);
+				Stones->A.Connect(0, NormalNear);
+				Stones->B.Connect(0, Sample(Material, Manifest.Rubble[0].Normal, RubbleRepeat, SAMPLERTYPE_Normal, Y + 600));
+				Stones->Alpha.Connect(0, BrokenShare);
+				NormalNear = Stones;
 			}
 			UMaterialExpressionTextureSample* RoughNear = Sample(Material, Layer.Rough, Repeat, SAMPLERTYPE_LinearGrayscale, Y + 750);
 			UMaterialExpressionTextureSample* RoughFar = Sample(Material, Layer.Rough, Repeat * 2.3f, SAMPLERTYPE_LinearGrayscale, Y + 1000, 31.f);
@@ -2968,6 +3139,23 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 				GrowthInput.Input.Connect(0, GrowthAt);
 				// Bilinear samples between a supported cell and an excluded cell must not regrow partial tufts.
 				Support->Code = bTall ? TEXT("return Growth.g * step(0.999, Growth.r);") : TEXT("return step(0.999, Growth.r);");
+				if (LiesFlat(Manifest.Turf.Varieties[Index].Name))
+				{
+					// Weeds come up in colonies, and leaves gather in drifts under trees, along edges and on a wood's floor.
+					FCustomInput& TileInput = Support->Inputs.AddDefaulted_GetRef();
+					TileInput.InputName = TEXT("Tile");
+					TileInput.Input.Connect(0, TileCoords);
+					Support->Code = FString::Printf(TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float2 m=Tile*%.6f+%.1f;
+float a; VN(m/2.3,a); float b; VN(m/9.0+7.0,b);
+#undef VN
+#undef H
+float patch=a*0.55+b*0.45;
+%s)"), Manifest.TileSizeCm / 100, 13.7 * Index, Manifest.Turf.Varieties[Index].Name == FName(TEXT("litter"))
+						? TEXT("return smoothstep(0.25,0.75,patch)*max(smoothstep(0.30,0.80,Growth.g)*step(0.999,Growth.r),1-smoothstep(0.02,0.10,Growth.b));")
+						: TEXT("return (0.06+0.94*smoothstep(0.52,0.68,patch))*step(0.999,Growth.r);"));
+				}
 				if (Manifest.Turf.Varieties[Index].Name == FName(TEXT("near")) && RootFallback)
 				{
 					if (NearWeights)
@@ -2980,7 +3168,7 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 						WeightInput.Input.Connect(0, NearWeights);
 						// Grass maps interpolate vertex weights. Expand tuft eligibility, while individual roots use the true boundary.
 						const FTuftVariety& Near = Manifest.Turf.Varieties[Index];
-						const double PadUv = (QuadCm + double(Near.RadiusCm) * Near.ScaleMax) / Manifest.TileSizeCm;
+						const double PadUv = (QuadCm + 14 + double(Near.RadiusCm) * Near.ScaleMax) / Manifest.TileSizeCm;
 						FString Eligible = TEXT("Weights.r");
 						for (int32 Y = -1; Y <= 1; ++Y)
 						{
@@ -3041,6 +3229,105 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 		UMaterialEditingLibrary::ConnectMaterialProperty(Matt, TEXT(""), MP_Roughness);
 		UMaterialExpression* GroundSpecular = MattWithDistance(Material, GroundPosition, GroundEye, 0.3f, 0.05f, 400, 4000, 300, 400);
 		UMaterialEditingLibrary::ConnectMaterialProperty(GroundSpecular, TEXT(""), MP_Specular);
+		UMaterialExpressionTextureObject* TracksMap = nullptr;
+		{
+			TracksMap = Node<UMaterialExpressionTextureObject>(Material, 300, 1680);
+			TracksMap->Texture = EnvGenTracksMap();
+			TracksMap->SamplerType = SAMPLERTYPE_LinearColor;
+			// The ground's true shape, finer than its height map: potholes and cracks, stones and clods as the scans
+			// measured them. Turf stays put under its blades. A road's own mesh lies over the ground, so where the road
+			// has a hole the ground gives way under it by a little more.
+			const FLayer* Soil = Manifest.Layers.FindByPredicate([](const FLayer& Layer) { return Layer.Name == SoilLayer; });
+			const FLayer* Paved = Manifest.Layers.FindByPredicate([](const FLayer& Layer) { return Layer.Name == PavedLayer; });
+			// Worked out twice: once for the geometry, and once for each pixel, to know how far it lies under water.
+			for (const bool bGeometry : {true, false})
+			{
+			UMaterialExpressionCustom* Shape = Node<UMaterialExpressionCustom>(Material, 500, 1300);
+			Shape->OutputType = CMOT_Float1;
+			Shape->Inputs.Empty();
+			const auto ShapeInput = [&](const TCHAR* Name, UMaterialExpression* Value, int32 Pin = 0)
+			{
+				FCustomInput& Input = Shape->Inputs.AddDefaulted_GetRef();
+				Input.InputName = Name;
+				Input.Input.Connect(Pin, Value);
+			};
+			const auto Weight = [&](FName Name)
+			{
+				UMaterialExpressionLandscapeLayerSample* Out = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, 1300);
+				Out->ParameterName = Name;
+				return Out;
+			};
+			const auto Height = [&](const FLayer& From, int32 Y)
+			{
+				UMaterialExpressionTextureSample* Out = Sample(Material, From.Relief, float(From.Scan.SizeCm / QuadCm), SAMPLERTYPE_LinearGrayscale, Y);
+				Out->MipValueMode = TMVM_MipLevel;
+				Out->ConstMipValue = 1;
+				return Out;
+			};
+			ShapeInput(TEXT("Here"), GroundPosition);
+			ShapeInput(TEXT("PavedShare"), Weight(PavedLayer));
+			ShapeInput(TEXT("SoilShare"), Weight(SoilLayer));
+			ShapeInput(TEXT("PavedHeight"), Height(*Paved, 1350), 1);
+			ShapeInput(TEXT("SoilHeight"), Height(*Soil, 1400), 1);
+			ShapeInput(TEXT("StoneHeight"), Height(Manifest.Rubble[0], 1450), 1);
+			if (StreetscapeMask)
+			{
+				UMaterialExpressionTextureSample* Clear = Sample(Material, StreetscapeMask, Quads, SAMPLERTYPE_LinearGrayscale, 1500);
+				Clear->MipValueMode = TMVM_MipLevel;
+				Clear->ConstMipValue = 0;
+				ShapeInput(TEXT("Clear"), Clear, 1);
+			}
+			if (Manifest.Basins)
+			{
+				UMaterialExpressionTextureSample* Basin = Sample(Material, Manifest.Basins, Quads, SAMPLERTYPE_LinearGrayscale, 1550);
+				Basin->MipValueMode = TMVM_MipLevel;
+				Basin->ConstMipValue = 0;
+				ShapeInput(TEXT("Basin"), Basin, 1);
+			}
+			ShapeInput(TEXT("Puddles"), LiveCondition(Material, TEXT("Puddles"), 300, 1600));
+			ShapeInput(TEXT("Wet"), LiveCondition(Material, TEXT("Wetness"), 300, 1650));
+			ShapeInput(TEXT("Tracks"), TracksMap);
+			ShapeInput(TEXT("TracksX"), LiveCondition(Material, TEXT("TracksX"), 300, 1700));
+			ShapeInput(TEXT("TracksY"), LiveCondition(Material, TEXT("TracksY"), 300, 1750));
+			Shape->Code = FString(EnvGenPavingWear) + FString::Printf(TEXT(R"(
+float2 p=Here.xy*0.01; float rise=0;
+[branch] if (%s<0.5) { float2 hole=wear.Hole(p); rise=-(hole.x*100.0+3.0*saturate(hole.y*2.0)); }
+else [branch] if (PavedShare>0.45) {
+ float broken=wear.Broken(p,PavedShare);
+ rise=-100.0*wear.Dent(p,PavedShare,0.0015)+lerp((PavedHeight-0.5)*0.5,(StoneHeight-0.35)*3.2,broken);
+}
+else if (SoilShare>0.02) rise=((SoilHeight-0.5)*2.6+wear.Lumps(p))*smoothstep(0.35,0.7,SoilShare);
+float basin=%s, earth=%s<0.5?0.0:(PavedShare>0.45?wear.Broken(p,PavedShare)*0.5:smoothstep(0.35,0.7,SoilShare)), dried=earth>0.6?wear.Dried(p,basin)*(1.0-saturate(Wet*2.5)):0.0;
+rise-=dried*0.9;
+[branch] if (earth>0.05) rise+=earth*wear.Pressed(Tracks,TracksSampler,Here.xy-float2(TracksX,TracksY));
+)"), StreetscapeMask ? TEXT("Clear") : TEXT("1"), Manifest.Basins ? *FString::Printf(TEXT("Basin*%.4f"), Manifest.BasinsFullCm) : TEXT("0.0"), StreetscapeMask ? TEXT("Clear") : TEXT("1"));
+			if (!bGeometry)
+			{
+				Shape->Desc = EnvGenLowDesc();
+				Shape->Code += TEXT("Earth=earth; Split=dried; return basin-rise;");
+				for (const TCHAR* Name : {TEXT("Earth"), TEXT("Split")})
+				{
+					FCustomOutput& Output = Shape->AdditionalOutputs.AddDefaulted_GetRef();
+					Output.OutputName = Name;
+					Output.OutputType = CMOT_Float1;
+				}
+				Shape->RebuildOutputs();
+				// The weather pass finds this node by its name, so nothing here connects to it.
+				continue;
+			}
+			// Water lies level: the geometry rises to its surface where the ground is below it.
+			Shape->Code += FString::Printf(TEXT("[branch] if (Puddles>0.02) rise=max(rise,basin-%s);\nreturn saturate(%.4f+rise/%.4f);"), EnvGenWaterDown, EnvGenGroundRest, EnvGenGroundRangeCm);
+			UMaterialEditingLibrary::ConnectMaterialProperty(Shape, TEXT(""), MP_Displacement);
+			}
+			Material->bEnableTessellation = true;
+			// Displacement is measured before the landscape's own scale of height.
+			Material->DisplacementScaling.Magnitude = float(EnvGenGroundRangeCm / Manifest.Tile.Scale.Z);
+			Material->DisplacementScaling.Center = EnvGenGroundRest;
+			Material->bEnableDisplacementFade = true;
+			Material->DisplacementFadeRange.StartSizePixels = 6.f;
+			Material->DisplacementFadeRange.EndSizePixels = 2.f;
+			Material->SetUsageByFlag(MATUSAGE_Nanite, true);
+		}
 		if (GrassSharp)
 		{
 			UMaterialExpressionCustom* UnevenNormal = Node<UMaterialExpressionCustom>(Material, 500, 1000);
@@ -3056,11 +3343,26 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 			NormalInput(TEXT("Eye"), GroundEye);
 			NormalInput(TEXT("ScanNormal"), Normal);
 			NormalInput(TEXT("Grass"), GrassSharp);
-			UnevenNormal->Code = TEXT(R"(
+			UMaterialExpressionLandscapeLayerSample* PavedAt = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, 1050);
+			PavedAt->ParameterName = PavedLayer;
+			NormalInput(TEXT("Paved"), PavedAt);
+			UMaterialExpressionLandscapeLayerSample* SoilAt = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, 1075);
+			SoilAt->ParameterName = SoilLayer;
+			NormalInput(TEXT("Soil"), SoilAt);
+			NormalInput(TEXT("Tracks"), TracksMap);
+			NormalInput(TEXT("TracksX"), LiveCondition(Material, TEXT("TracksX"), 300, 1700));
+			NormalInput(TEXT("TracksY"), LiveCondition(Material, TEXT("TracksY"), 300, 1750));
+			UnevenNormal->Code = FString(EnvGenPavingWear) + EnvGenPavingView + TEXT(R"(
+float2 tilt=0;
+[branch] if (Paved>0.45 && pixel<0.06) tilt=wear.Tilt(p,Paved,pixel);
+float earth=smoothstep(0.35,0.7,Soil);
+[branch] if (earth>0.05 && pixel<0.08) { float e=max(0.012,pixel); float2 at=Here.xy-float2(TracksX,TracksY);
+ float3 h=float3(wear.Lumps(p)+wear.Pressed(Tracks,TracksSampler,at),wear.Lumps(p+float2(e,0))+wear.Pressed(Tracks,TracksSampler,at+float2(e*100,0)),wear.Lumps(p+float2(0,e))+wear.Pressed(Tracks,TracksSampler,at+float2(0,e*100)));
+ tilt-=clamp((h.yz-h.x)*0.01/e,-1.5,1.5)*earth*saturate(0.08/pixel-0.6); }
 float a=Here.x*0.027+Here.y*0.013, b=Here.y*0.039-Here.x*0.011;
-float2 slope=0.65*float2(0.027*cos(a)*sin(b)-0.011*sin(a)*cos(b),0.013*cos(a)*sin(b)+0.039*sin(a)*cos(b));
+float2 rise=0.65*float2(0.027*cos(a)*sin(b)-0.011*sin(a)*cos(b),0.013*cos(a)*sin(b)+0.039*sin(a)*cos(b));
 float close=1-smoothstep(600,1800,distance(Here,Eye));
-return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z));
+return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNormal.z));
 )");
 			UMaterialEditingLibrary::ConnectMaterialProperty(UnevenNormal, TEXT(""), MP_Normal);
 			UMaterialExpressionCustom* Relief = Node<UMaterialExpressionCustom>(Material, 500, 1100);
@@ -3693,6 +3995,8 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-slope*Grass,ScanNormal.z
 		Environment->Conditions.DayOfYear = Manifest.Lighting.DayOfYear;
 		Environment->Conditions.SolarTimeHours = float(Manifest.Lighting.SolarTimeHours);
 		Environment->Parameters = EnvGenConditionsCollection();
+	Environment->Tracks->Parameters = Environment->Parameters;
+	Environment->Tracks->Target = EnvGenTracksMap();
 		EnvGenAddPrecipitation(World);
 	}
 
@@ -3807,7 +4111,9 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		return false;
 	}
 
-	if (!LoadScans(MaterialsDirectory, Manifest.Layers, Error))
+	Manifest.Rubble.SetNum(1);
+	Manifest.Rubble[0].Name = TEXT("rubble");
+	if (!LoadScans(MaterialsDirectory, Manifest.Layers, Error) || !LoadScans(MaterialsDirectory, Manifest.Rubble, Error))
 	{
 		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
 		return false;
@@ -3922,6 +4228,22 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	IFileManager::Get().Delete(*MapFile);
 
 	UTexture2D* Macro = MakeTexture(TEXT("T_MacroColour"), MacroSize.X, MacroSize.Y, TSF_BGRA8, MacroBytes.GetData(), true, State->Packages);
+	if (!Manifest.BasinsFile.IsEmpty())
+	{
+		TArray64<uint8> Bytes;
+		int32 Width = 0, Height = 0;
+		if (!DecodePng(Manifest.Directory / Manifest.BasinsFile, ERGBFormat::Gray, 8, Bytes, Width, Height))
+		{
+			UE_LOG(LogEnvGen, Error, TEXT("cannot decode %s"), *Manifest.BasinsFile);
+			return false;
+		}
+		Manifest.Basins = MakeTexture(TEXT("T_Basins"), Width, Height, TSF_G8, Bytes.GetData(), false, State->Packages, TC_Grayscale);
+		Manifest.Basins->NeverStream = true;
+		Manifest.Basins->MipGenSettings = TMGS_NoMipmaps;
+		Manifest.Basins->AddressX = Manifest.Basins->AddressY = TA_Clamp;
+		Manifest.Basins->PostEditChange();
+		EnvGenBasinFrame = FVector4d(Manifest.Tile.LocationCm.X, Manifest.Tile.LocationCm.Y, Width * Manifest.Tile.Scale.X, Manifest.BasinsFullCm);
+	}
 	UTexture2D* StreetscapeMask = nullptr;
 	if (!Manifest.StreetscapeMaskFile.IsEmpty())
 	{
@@ -4048,7 +4370,7 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	}
 	const TArray<uint8> Noise = DetailNoise();
 	UTexture2D* Detail = MakeTexture(TEXT("T_Detail"), DetailPixels, DetailPixels, TSF_G8, Noise.GetData(), false, State->Packages);
-	for (FLayer& Layer : Manifest.Layers)
+	const auto MakeScanTextures = [&](FLayer& Layer)
 	{
 		const FString Name = Layer.Name.ToString();
 		const FScan& Scan = Layer.Scan;
@@ -4056,7 +4378,9 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		Layer.Normal = MakeTexture(TEXT("T_") + Name + TEXT("_Normal"), Scan.Width, Scan.Height, TSF_BGRA8, Scan.Normal.GetData(), false, State->Packages, TC_Normalmap);
 		Layer.Rough = MakeTexture(TEXT("T_") + Name + TEXT("_Rough"), Scan.Width, Scan.Height, TSF_G8, Scan.Rough.GetData(), false, State->Packages);
 		Layer.Relief = MakeTexture(TEXT("T_") + Name + TEXT("_Relief"), Scan.Width, Scan.Height, TSF_G8, Scan.Relief.GetData(), false, State->Packages);
-	}
+	};
+	for (FLayer& Layer : Manifest.Layers) MakeScanTextures(Layer);
+	for (FLayer& Layer : Manifest.Rubble) MakeScanTextures(Layer);
 	UTexture2D* ColourCondition = nullptr;
 	if (bCalibratedTurf)
 	{
@@ -4155,6 +4479,21 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 
 	const int32 GroundStencil = int32(Manifest.StencilClasses->GetNumberField(TEXT("ground")));
 	State->Landscape = ImportLandscape(State->World, TEXT("EnvGenLandscape"), Manifest.Tile, State->HeightBytes, Material, GroundStencil, Manifest.Layers);
+	// Nanite: the ground's detail follows the screen with no rings where it changes, and its shape can be displaced.
+	FBoolProperty* NaniteOn = FindFProperty<FBoolProperty>(ALandscapeProxy::StaticClass(), TEXT("bEnableNanite"));
+	check(NaniteOn);
+	NaniteOn->SetPropertyValue_InContainer(State->Landscape, true);
+	// Built here and now: nothing may be saved before it is there.
+	IConsoleVariable* Threaded = IConsoleManager::Get().FindConsoleVariable(TEXT("landscape.Nanite.MultithreadBuild"));
+	check(Threaded);
+	Threaded->Set(0, ECVF_SetByCode);
+	State->Landscape->UpdateNaniteRepresentation(nullptr);
+	UE_LOG(LogEnvGen, Display, TEXT("ground Nanite components: %d"), State->Landscape->NaniteComponents.Num());
+	if (State->Landscape->NaniteComponents.IsEmpty())
+	{
+		UE_LOG(LogEnvGen, Error, TEXT("the ground has no Nanite mesh, so its potholes would be flat"));
+		return false;
+	}
 	// Terrain relief is static; its material offset does not require a shadow-cache invalidation each frame.
 	State->Landscape->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 	for (ULandscapeComponent* Component : State->Landscape->LandscapeComponents)

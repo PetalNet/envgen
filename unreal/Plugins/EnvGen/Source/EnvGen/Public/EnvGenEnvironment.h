@@ -62,7 +62,7 @@ struct ENVGEN_API FEnvGenConditions
  *
  * Conditions are set live in any of three ways:
  *   Blueprint or C++    SetConditions, or the single setters
- *   console             envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 snow=0 snowfall=0 wind=6 winddir=270
+ *   console             envgen.Set time=17.5 day=300 cloud=0.8 fog=0.2 rain=0 puddles=0 snow=0 snowfall=0 wind=6 winddir=270
  *   a file              start with -EnvGenConditions=<file.json>; the file is read again whenever it changes
  *
  * The file holds any of: solar_time_hours, day_of_year, cloud_cover, fog, rain, snow, snowfall, wind_speed_mps, wind_from_deg.
@@ -94,7 +94,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Exposure")
 	bool bExposureFollowsLight = true;
 
-	/** Scalars written for materials: Season, Leaf, Autumn, Dormant, Wetness, Snow, Rainfall, Snowfall, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
+	/** How full the hollows, potholes and cracks stand with rain, 0 dry to 1 brimming. Follows the rain by itself. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Conditions", meta = (ClampMin = 0, ClampMax = 1))
+	float StandingWater = 0;
+
+	/** Seconds of heavy rain that fill the hollows, and seconds without rain that dry them out again. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Conditions", meta = (ClampMin = 0))
+	float FillSeconds = 120;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Conditions", meta = (ClampMin = 0))
+	float DrySeconds = 900;
+
+	/** Footprints, ruts and dents in bare earth. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tracks")
+	TObjectPtr<class UEnvGenTracks> Tracks;
+
+	/** Scalars written for materials: Season, Leaf, Autumn, Dormant, Wetness, Puddles, Dust, Snow, Rainfall, Snowfall, WindSpeed, WindDirX, WindDirY, Daylight. Optional. */
 	UPROPERTY(EditAnywhere, Category = "Materials")
 	TObjectPtr<UMaterialParameterCollection> Parameters;
 
@@ -109,6 +123,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "EnvGen")
 	void SetWeather(float CloudCover, float Fog, float Rain, float Snow);
+
+	/** Fills or empties the hollows at once, instead of waiting for the rain. */
+	UFUNCTION(BlueprintCallable, Category = "EnvGen")
+	void SetStandingWater(float Share);
 
 	UFUNCTION(BlueprintCallable, Category = "EnvGen")
 	void SetWind(float SpeedMps, float FromDeg);
@@ -132,6 +150,9 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+
+	/** Writes how wet the ground is and how full its hollows are. */
+	void ApplyWater();
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:

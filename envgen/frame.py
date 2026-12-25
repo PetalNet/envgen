@@ -16,7 +16,8 @@ import numpy as np
 HEIGHT_MID = 32768
 # A Landscape at Z scale 100 spans 512 m in 65536 steps: one step is 1/128 of the Z scale, in cm.
 STEPS_PER_SCALE_UNIT = 128
-DEFAULT_Z_SCALE = 100.0
+# A quarter of that is the least used: 128 m of relief in steps of 2 mm, fine enough for centimetre bumps.
+DEFAULT_Z_SCALE = 25.0
 BOUNDARY_TOLERANCE_M = 1e-7
 
 FRAME = "X=grid north, Y=grid east, Z=up; centimetres; origin at the tile centre"

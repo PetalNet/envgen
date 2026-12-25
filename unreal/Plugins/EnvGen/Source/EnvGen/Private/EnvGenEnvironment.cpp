@@ -1,4 +1,5 @@
 #include "EnvGenEnvironment.h"
+#include "EnvGenTracks.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -102,6 +103,7 @@ AEnvGenEnvironment::AEnvGenEnvironment()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickInterval = 0.25f;
+	Tracks = CreateDefaultSubobject<UEnvGenTracks>(TEXT("Tracks"));
 }
 
 AEnvGenEnvironment* AEnvGenEnvironment::Find(const UWorld* World)
@@ -277,7 +279,12 @@ void AEnvGenEnvironment::Apply()
 		// In between it grows: fullest in late spring, held back a little by high summer, picking up into autumn.
 		const double Heat = Ramp(Day, 190 + Shift, 215 + Shift) * (1.0 - Ramp(Day, 245 - Shift, 270 - Shift));
 		Set(TEXT("Lush"), float((1.0 - Asleep) * (1.0 - 0.35 * Heat) * (1.0 - Ramp(Day, 290 - Shift, 335 - Shift))));
-		Set(TEXT("Wetness"), FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f));
+		if (!HasActorBegunPlay())
+		{
+			// A still level shows rain that has been falling for a while.
+			StandingWater = FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f);
+		}
+		ApplyWater();
 		Set(TEXT("Snow"), Conditions.Snow);
 		Set(TEXT("Rainfall"), Conditions.Rain);
 		Set(TEXT("Snowfall"), Conditions.Snowfall);
@@ -321,6 +328,29 @@ void AEnvGenEnvironment::SetWeather(float CloudCover, float Fog, float Rain, flo
 	SetConditions(Next);
 }
 
+void AEnvGenEnvironment::SetStandingWater(float Share)
+{
+	StandingWater = FMath::Clamp(Share, 0.0f, 1.0f);
+	ApplyWater();
+}
+
+void AEnvGenEnvironment::ApplyWater()
+{
+	Tracks->Softness = FMath::Clamp(FMath::Max(Conditions.Rain * 1.5f, StandingWater), 0.0f, 1.0f);
+	Tracks->Rain = Conditions.Rain;
+	if (Parameters)
+	{
+		// The ground stays dark for as long as its puddles last.
+		UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), Parameters, TEXT("Wetness"),
+			FMath::Clamp(FMath::Max(Conditions.Rain * 1.5f, StandingWater * 0.8f), 0.0f, 1.0f));
+		UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), Parameters, TEXT("Puddles"), StandingWater);
+		// Dry ground gives up dust to a fresh wind.
+		const float Dry = 1.0f - FMath::Clamp(FMath::Max(Conditions.Rain * 3, StandingWater * 2) + Conditions.Snow * 2 + Conditions.Snowfall, 0.0f, 1.0f);
+		UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), Parameters, TEXT("Dust"),
+			Dry * FMath::Clamp((Conditions.WindSpeedMps - 5.0f) / 9.0f, 0.0f, 1.0f));
+	}
+}
+
 void AEnvGenEnvironment::SetWind(float SpeedMps, float FromDeg)
 {
 	FEnvGenConditions Next = Conditions;
@@ -332,6 +362,7 @@ void AEnvGenEnvironment::SetWind(float SpeedMps, float FromDeg)
 FString AEnvGenEnvironment::SetFromText(const FString& Text)
 {
 	FEnvGenConditions Next = Conditions;
+	TOptional<float> Standing;
 	TArray<FString> Words, Unknown;
 	Text.ParseIntoArrayWS(Words);
 	for (const FString& Word : Words)
@@ -349,6 +380,7 @@ FString AEnvGenEnvironment::SetFromText(const FString& Text)
 		else if (Key == TEXT("cloud") || Key == TEXT("cloud_cover")) Next.CloudCover = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("fog")) Next.Fog = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("rain")) Next.Rain = FMath::Clamp(Number, 0.0f, 1.0f);
+		else if (Key == TEXT("puddles")) Standing = Number;
 		else if (Key == TEXT("snow")) Next.Snow = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("snowfall")) Next.Snowfall = FMath::Clamp(Number, 0.0f, 1.0f);
 		else if (Key == TEXT("wind") || Key == TEXT("wind_speed_mps")) Next.WindSpeedMps = FMath::Max(0.0f, Number);
@@ -356,6 +388,10 @@ FString AEnvGenEnvironment::SetFromText(const FString& Text)
 		else Unknown.Add(Key);
 	}
 	SetConditions(Next);
+	if (Standing)
+	{
+		SetStandingWater(*Standing);
+	}
 	return FString::Join(Unknown, TEXT(", "));
 }
 
@@ -498,7 +534,19 @@ void AEnvGenEnvironment::ReadControlPort()
 				Player->SetControlRotation(Facing);
 			}
 		}
+		// "walk=NORTH:EAST:YAW:METRES" leaves a walker's footprints and a wheel's rut there, to see how the earth takes them.
+		FString Walk;
+		const bool bWalk = FParse::Value(*Words, TEXT("walk="), Walk);
+		if (bWalk)
+		{
+			Words.ReplaceInline(*(TEXT("walk=") + Walk), TEXT(""));
+		}
 		const FString Unknown = SetFromText(Words);
+		TArray<FString> Along;
+		if (bWalk && Walk.ParseIntoArray(Along, TEXT(":")) == 4)
+		{
+			Tracks->Walk(FVector(FCString::Atod(*Along[0]) * 100.0, FCString::Atod(*Along[1]) * 100.0, 0), FCString::Atof(*Along[2]), FCString::Atof(*Along[3]));
+		}
 		// The sender hears what was not understood, or "ok".
 		const FTCHARToUTF8 Reply(Unknown.IsEmpty() ? TEXT("ok") : *(TEXT("unknown: ") + Unknown));
 		int32 Sent = 0;
@@ -509,6 +557,14 @@ void AEnvGenEnvironment::ReadControlPort()
 void AEnvGenEnvironment::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	const float Before = StandingWater;
+	const float Full = FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f);
+	StandingWater = StandingWater < Full ? FMath::Min(Full, StandingWater + DeltaSeconds * Conditions.Rain / FMath::Max(FillSeconds, 0.01f))
+		: FMath::Max(Full, StandingWater - DeltaSeconds / FMath::Max(DrySeconds, 0.01f));
+	if (StandingWater != Before)
+	{
+		ApplyWater();
+	}
 	if (!ConditionsFile.IsEmpty())
 	{
 		ReadConditionsFile();

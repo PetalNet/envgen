@@ -31,6 +31,7 @@ from . import (
     drawn,
     grain,
     lidar,
+    lie,
     light,
     orthophoto,
     privacy,
@@ -177,7 +178,7 @@ def read_structure(site: Site, cache: Path, dem: Path) -> tuple[np.ndarray, np.n
     return lidar.rasterise(points, tile, ground)
 
 
-def build_elevation(tile: Tile, crs: str, dem: Path, out: Path, ground_gap: np.ndarray | None) -> dict:
+def build_elevation(tile: Tile, crs: str, dem: Path, out: Path, ground_gap: np.ndarray | None, seed: int = 0) -> dict:
     north_up = _warp(dem, crs, tile.west, tile.north, tile.quad_m, tile.vertices, Resampling.bilinear)[0]
     north_up, filled = _fill_gaps(north_up, "elevation")
     smoothed = 0.0
@@ -188,11 +189,17 @@ def build_elevation(tile: Tile, crs: str, dem: Path, out: Path, ground_gap: np.n
         blurred = ndimage.gaussian_filter(north_up, GAP_SMOOTH_M / tile.quad_m, mode="nearest")
         north_up = north_up * (1 - weight) + blurred * weight
         smoothed = float((weight > 0.5).mean())
+    north_up = north_up + lie.bumps(tile.west, tile.north, tile.quad_m, north_up.shape, seed)
+    standing = lie.basins(north_up)
+    Image.fromarray(frame.to_unreal_layout(lie.encode(standing))).save(out / "basins.png")
     heights, mid_m, z_scale = frame.encode_heights(north_up)
     Image.fromarray(frame.to_unreal_layout(heights)).save(out / "heightmap.png")
     centre = tile.vertices // 2
     return {
         "file": "heightmap.png",
+        "basins": "basins.png",
+        "basins_full_cm": lie.FULL_SCALE_M * 100,
+        "basins_fraction": float((standing > 0.01).mean()),
         "vertices": tile.vertices,
         "min_m": float(north_up.min()),
         "max_m": float(north_up.max()),
@@ -1773,8 +1780,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
     stages["elevation"] = _cached(
         out,
         "elevation",
-        _stage_key(grid, site.crs, sources["elevation"]["sha256"], lidar_key, GAP_START_M, GAP_FULL_M, GAP_SMOOTH_M),
-        lambda: build_elevation(tile, site.crs, dem, out, rasters()[1]),
+        _stage_key(grid, site.crs, sources["elevation"]["sha256"], lidar_key, GAP_START_M, GAP_FULL_M, GAP_SMOOTH_M,
+                   lie.VERSION, frame.DEFAULT_Z_SCALE, site.seed),
+        lambda: build_elevation(tile, site.crs, dem, out, rasters()[1], site.seed),
     )
     elevation = stages["elevation"]
     geo = georeference(site, elevation["origin_height_m"])
@@ -2332,6 +2340,9 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             "max_m": elevation["max_m"],
             "filled_fraction": elevation["filled_fraction"],
             "smoothed_fraction": elevation["smoothed_fraction"],
+            "basins": elevation["basins"],
+            "basins_full_cm": elevation["basins_full_cm"],
+            "basins_fraction": elevation["basins_fraction"],
         },
         "macro_colour": {
             key: macro[key]
@@ -2351,7 +2362,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         "stencil_classes": STENCIL_CLASSES | ({"prop": 8, "marking": 9} if site.streetscape else {}),
         "sources": sources,
     }
-    artifacts = [elevation["file"], macro["file"], tone["file"], detail["file"], *classes["files"], *stages["vehicles"]["files"]]
+    artifacts = [elevation["file"], elevation["basins"], macro["file"], tone["file"], detail["file"], *classes["files"], *stages["vehicles"]["files"]]
     manifest["internal_only"] = internal_build
     if survey_lighting:
         manifest["lighting"]["survey_fit"] = survey_lighting
