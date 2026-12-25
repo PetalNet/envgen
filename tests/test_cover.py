@@ -276,7 +276,8 @@ def test_a_wood_with_no_open_ground_still_gets_a_lawns_colour():
     photo = np.full((3, 400), 0.1)
     shares = np.ones((1, 400))
     for sunlit in (np.zeros(400), np.ones(400)):  # no ground seen, and crowns mistaken for ground
-        fit = surface.fit_reflectance(photo, crowns, shares, sunlit, ["grass"])
+        # The photo's colour is a mean over sunlit cells, so it is blank where there are none.
+        fit = surface.fit_reflectance(photo * sunlit, crowns, shares, sunlit, ["grass"])
         assert fit["curves"]["grass"]["pixels"] == 0
         assert 0.06 < fit["curves"]["grass"]["luminous_reflectance"]["p50"] < 0.085
         assert fit["priors"]

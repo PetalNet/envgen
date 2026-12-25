@@ -701,7 +701,8 @@ def fit_reflectance(
     """
     valid = np.isfinite(photo).all(axis=0) & np.isfinite(measured).all(axis=0) & (photo > 0).all(axis=0)
     valid &= (measured > 0).all(axis=0)
-    usable = int(valid.sum())
+    # Counted on the raster alone: the photo is blank wherever no ground shows.
+    usable = int((np.isfinite(measured).all(axis=0) & (measured > 0).all(axis=0)).sum())
     valid &= sunlit >= PURE_SUNLIT
     # Under a wood hardly any ground is sunlit, and nothing is wrong with the raster.
     wooded = usable >= PURE_MIN_PIXELS and (sunlit >= PURE_SUNLIT).sum() < PURE_MIN_PIXELS
