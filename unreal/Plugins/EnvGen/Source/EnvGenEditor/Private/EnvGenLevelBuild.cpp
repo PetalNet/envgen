@@ -1702,10 +1702,16 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 #undef H
 )");
 
-	/** Weeds and fallen leaves: a few flat pieces close to the ground, not blades. */
+	/** What grows or lies on a wood's floor besides leaves. Detailed enough to need Nanite, and placed only in shade. */
+	bool OnWoodFloor(FName Variety)
+	{
+		return Variety == FName(TEXT("fern")) || Variety == FName(TEXT("seedling")) || Variety == FName(TEXT("herb")) || Variety == FName(TEXT("branch"));
+	}
+
+	/** Everything that is not blades of grass: it keeps its own shape and takes no wear. */
 	bool LiesFlat(FName Variety)
 	{
-		return Variety == FName(TEXT("broadleaf")) || Variety == FName(TEXT("litter"));
+		return OnWoodFloor(Variety) || Variety == FName(TEXT("broadleaf")) || Variety == FName(TEXT("litter"));
 	}
 
 	/** Fallen leaves and a twig or two, lying at every angle on top of the sward and curled as they dried. */
@@ -1754,10 +1760,173 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 				{
 					const auto Rib = [&](int32 I) { return Vertex(Outline[I][0], 0, FMath::Square(Outline[I][0] * 2 - 1)); };
 					const auto Rim = [&](int32 I) { return Vertex(Outline[I][0], Side * Outline[I][1], FMath::Square(Outline[I][0] * 2 - 1) + Outline[I][1]); };
-					if (Step > 0) Description.CreatePolygon(Group, {Rib(Step), Rim(Step), Rim(Step + 1)});
-					if (Step < 3) Description.CreatePolygon(Group, {Rib(Step), Rim(Step + 1), Rib(Step + 1)});
+					// Both halves face up, so neither is lit as the underside.
+					const auto Face = [&](FVertexInstanceID A, FVertexInstanceID B, FVertexInstanceID C) { Side > 0 ? Description.CreatePolygon(Group, {A, B, C}) : Description.CreatePolygon(Group, {A, C, B}); };
+					if (Step > 0) Face(Rib(Step), Rim(Step), Rim(Step + 1));
+					if (Step < 3) Face(Rib(Step), Rim(Step + 1), Rib(Step + 1));
 				}
 			}
+		}
+	}
+
+	/** One fern, seedling, herb or fallen branch, modelled leaf by leaf. Colours multiply the lawn's own green. */
+	void AddFloorPlant(FMeshDescription& Description, FPolygonGroupID Group, const FTuftVariety& Variety, FRandomStream& Random)
+	{
+		FStaticMeshAttributes Attributes(Description);
+		auto Positions = Attributes.GetVertexPositions();
+		auto Normals = Attributes.GetVertexInstanceNormals();
+		auto Uvs = Attributes.GetVertexInstanceUVs();
+		auto Colours = Attributes.GetVertexInstanceColors();
+		const auto Vertex = [&](const FVector3f& At, const FVector3f& Normal, const FLinearColor& Own, float Up, const FVector2f& Uv)
+		{
+			const FVertexID Id = Description.CreateVertex();
+			Positions[Id] = At;
+			const FVertexInstanceID Instance = Description.CreateVertexInstance(Id);
+			Normals[Instance] = Normal.GetSafeNormal();
+			Uvs.Set(Instance, 0, Uv);
+			Uvs.Set(Instance, 1, FVector2f(0, 0));
+			Uvs.Set(Instance, 2, FVector2f(Own.R, Own.G));
+			Uvs.Set(Instance, 3, FVector2f(Own.B, 0.5f));
+			Colours[Instance] = FVector4f(Up, Up, Up, 1);
+			return Instance;
+		};
+		// A tapering tube through the points.
+		const auto Stem = [&](const TArray<FVector3f>& Path, float Thick, float Thin, int32 Sides, const FLinearColor& Own, float UpFrom, float UpTo)
+		{
+			TArray<TArray<FVertexInstanceID>> Rings;
+			for (int32 Point = 0; Point < Path.Num(); ++Point)
+			{
+				const float T = float(Point) / (Path.Num() - 1);
+				const FVector3f Way = (Path[FMath::Min(Point + 1, Path.Num() - 1)] - Path[FMath::Max(Point - 1, 0)]).GetSafeNormal();
+				const FVector3f Aside = FVector3f::CrossProduct(Way, FMath::Abs(Way.Z) > 0.8f ? FVector3f(1, 0, 0) : FVector3f(0, 0, 1)).GetSafeNormal();
+				const FVector3f Over = FVector3f::CrossProduct(Aside, Way);
+				TArray<FVertexInstanceID>& Ring = Rings.AddDefaulted_GetRef();
+				const float Mottle = Random.FRandRange(0.7f, 1.2f);
+				for (int32 Side = 0; Side <= Sides; ++Side)
+				{
+					const float Around = 2 * PI * (Side % Sides) / Sides;
+					const FVector3f Out = Aside * FMath::Cos(Around) + Over * FMath::Sin(Around);
+					// Bark is ridged: the ring is not quite round, and the same way along the stem.
+					const float Ridge = Sides > 5 ? 1 + 0.14f * FMath::Sin(Around * 3 + 1.3f) : 1;
+					Ring.Add(Vertex(Path[Point] + Out * (FMath::Lerp(Thick, Thin, T) * 0.5f * Ridge), Out, Own * (Mottle * (0.75f + 0.25f * Ridge)), FMath::Lerp(UpFrom, UpTo, T), FVector2f(float(Side) / Sides, T)));
+				}
+			}
+			for (int32 Point = 0; Point + 1 < Rings.Num(); ++Point)
+			{
+				for (int32 Side = 0; Side < Sides; ++Side)
+				{
+					Description.CreatePolygon(Group, {Rings[Point][Side], Rings[Point][Side + 1], Rings[Point + 1][Side + 1]});
+					Description.CreatePolygon(Group, {Rings[Point][Side], Rings[Point + 1][Side + 1], Rings[Point + 1][Side]});
+				}
+			}
+		};
+		const auto Face = [&](float Side, FVertexInstanceID A, FVertexInstanceID B, FVertexInstanceID C)
+		{
+			Side > 0 ? Description.CreatePolygon(Group, {A, B, C}) : Description.CreatePolygon(Group, {A, C, B});
+		};
+		// A leaf folded along its midrib and drooping to its tip.
+		const auto Leaf = [&](const FVector3f& Base, const FVector3f& Along, float Length, float Width, float Droop, const FLinearColor& Own, float Up)
+		{
+			const FVector3f Aside = FVector3f::CrossProduct(FVector3f(0, 0, 1), Along).GetSafeNormal();
+			const FVector3f Over = FVector3f::CrossProduct(Along, Aside).GetSafeNormal();
+			const float Outline[][2] = {{0.f, 0.f}, {0.15f, 0.55f}, {0.38f, 1.f}, {0.62f, 0.82f}, {0.84f, 0.38f}, {1.f, 0.f}};
+			for (const float Side : {-1.f, 1.f})
+			{
+				const auto At = [&](int32 I, bool bRim)
+				{
+					const float T = Outline[I][0], Reach = bRim ? Outline[I][1] : 0;
+					const FVector3f Spot = Base + Along * (T * Length) + Aside * (Side * Reach * Width * 0.5f) + Over * (Reach * Width * 0.16f) - FVector3f(0, 0, Droop * Length * T * T);
+					// Paler along the midrib, darker and a little uneven at the rim.
+					return Vertex(Spot, Over - Aside * (Side * 0.35f) + Along * (Droop * T), Own * (bRim ? 0.88f : 1.12f), Up, FVector2f(Side * Reach * 0.5f + 0.5f, T));
+				};
+				for (int32 I = 0; I < 5; ++I)
+				{
+					// Both halves face up, so neither is lit as the underside.
+					if (I > 0) Face(Side, At(I, false), At(I, true), At(I + 1, true));
+					if (I < 4) Face(Side, At(I, false), At(I + 1, true), At(I + 1, false));
+				}
+			}
+		};
+		const auto Way = [](float Around, float Rise) { return FVector3f(FMath::Cos(Around) * FMath::Cos(Rise), FMath::Sin(Around) * FMath::Cos(Rise), FMath::Sin(Rise)); };
+		const FLinearColor Bark(1.75f, 1.05f, 1.75f), Green(0.95f, 1.1f, 0.75f);
+		if (Variety.Name == FName(TEXT("branch")))
+		{
+			const auto Limb = [&](const FVector3f& From, float Facing, float Length, float Thick, float Lift)
+			{
+				TArray<FVector3f> Path{From};
+				constexpr int32 Joints = 7;
+				for (int32 Joint = 0; Joint < Joints; ++Joint)
+				{
+					// Wood bends a little at every joint, and more at some.
+					Facing += Random.FRandRange(-0.28f, 0.28f);
+					const FVector3f Next = Path.Last() + Way(Facing, Lift + Random.FRandRange(-0.05f, 0.05f)) * (Length / Joints);
+					Path.Add(FVector3f(Next.X, Next.Y, FMath::Max(Next.Z, Thick * 0.2f)));
+				}
+				Stem(Path, Thick, Thick * 0.3f, 7, Bark * Random.FRandRange(0.8f, 1.1f), 0, 0);
+				return Path;
+			};
+			const float Length = Random.FRandRange(95.f, 130.f), Thick = Variety.WidthMaxCm, Facing = Random.FRand() * 2 * PI;
+			const TArray<FVector3f> Main = Limb(-Way(Facing, 0) * (Length * 0.5f) + FVector3f(0, 0, Thick * 0.3f), Facing, Length, Thick, 0);
+			for (int32 Fork = 0; Fork < Variety.Blades; ++Fork)
+			{
+				Limb(Main[2 + Fork], Facing + (Fork % 2 ? 1 : -1) * Random.FRandRange(0.5f, 0.95f), Length * Random.FRandRange(0.25f, 0.45f), Thick * Random.FRandRange(0.3f, 0.5f), Random.FRandRange(0.05f, 0.4f));
+			}
+			return;
+		}
+		if (Variety.Name == FName(TEXT("fern")))
+		{
+			const float Turn = Random.FRand() * 2 * PI;
+			for (int32 Frond = 0; Frond < Variety.Blades; ++Frond)
+			{
+				const float Around = Turn + 2 * PI * (Frond + Random.FRandRange(-0.3f, 0.3f)) / Variety.Blades;
+				const float Length = Random.FRandRange(Variety.HeightMinCm, Variety.HeightMaxCm) * 1.25f, Steep = Random.FRandRange(0.75f, 1.2f);
+				const FLinearColor Own = FMath::Lerp(Green, FLinearColor(1.5f, 1.35f, 0.7f), FMath::Square(Random.FRand()) * 0.7f);
+				// The frond climbs, arches over and hangs at the tip.
+				constexpr int32 Steps = 17;
+				TArray<FVector3f> Rib{FVector3f(0, 0, -1)};
+				for (int32 Step = 1; Step <= Steps; ++Step)
+				{
+					const float T = float(Step) / Steps;
+					Rib.Add(Rib.Last() + Way(Around + 0.12f * FMath::Sin(T * 3 + Frond), Steep - 1.55f * T * T) * (Length / Steps));
+				}
+				Stem(Rib, 0.42f, 0.1f, 3, Own * 0.75f, 0, 1);
+				for (int32 Step = 3; Step <= Steps; ++Step)
+				{
+					const float T = float(Step) / Steps;
+					const FVector3f Forward = (Rib[Step] - Rib[Step - 1]).GetSafeNormal();
+					const FVector3f Aside = FVector3f::CrossProduct(FVector3f(0, 0, 1), Forward).GetSafeNormal();
+					// Broadest a third of the way up, narrowing to a point.
+					const float Reach = Variety.WidthMaxCm * 1.1f * FMath::Pow(FMath::Max(FMath::Sin(PI * FMath::Pow(T, 0.62f)), 0.06f), 0.8f);
+					for (const float Side : {-1.f, 1.f})
+					{
+						const FVector3f Out = (Aside * Side + Forward * 0.42f - FVector3f(0, 0, 0.12f)).GetSafeNormal();
+						Leaf(Rib[Step], Out, Reach * Random.FRandRange(0.88f, 1.08f), Length / Steps * 1.05f, 0.18f, Own * Random.FRandRange(0.85f, 1.1f), T);
+					}
+				}
+			}
+			return;
+		}
+		// A seedling carries its leaves in turn up a woody stem; a herb spreads them from the ground on stalks.
+		const bool bWoody = Variety.Name == FName(TEXT("seedling"));
+		const FLinearColor Own = bWoody ? FLinearColor(0.9f, 1.05f, 0.7f) : FLinearColor(0.75f, 1.0f, 0.8f);
+		TArray<FVector3f> Trunk{FVector3f(0, 0, -1)};
+		if (bWoody)
+		{
+			const float Facing = Random.FRand() * 2 * PI;
+			for (int32 Step = 0; Step < 6; ++Step) Trunk.Add(Trunk.Last() + Way(Facing + Random.FRandRange(-0.8f, 0.8f), Random.FRandRange(1.1f, 1.5f)) * (Variety.HeightMaxCm / 6));
+			Stem(Trunk, 0.5f, 0.18f, 5, Bark * 0.8f, 0, 1);
+		}
+		for (int32 Each = 0; Each < Variety.Blades; ++Each)
+		{
+			const float Around = Each * 2.4f + Random.FRandRange(-0.4f, 0.4f), T = float(Each + 1) / Variety.Blades;
+			const float Width = Random.FRandRange(Variety.WidthMinCm, Variety.WidthMaxCm);
+			const FVector3f From = bWoody ? Trunk[FMath::Clamp(2 + FMath::FloorToInt(T * 4), 2, 6)] : FVector3f(0, 0, -0.5f);
+			const float Stalk = bWoody ? Random.FRandRange(1.f, 2.2f) : Random.FRandRange(Variety.HeightMinCm, Variety.HeightMaxCm);
+			const float Rise = bWoody ? Random.FRandRange(0.2f, 0.7f) : Random.FRandRange(0.7f, 1.25f);
+			const FVector3f To = From + Way(Around, Rise) * Stalk;
+			Stem({From, (From + To) * 0.5f + FVector3f(0, 0, 0.1f * Stalk), To}, 0.22f, 0.14f, 3, Own * 0.9f, bWoody ? T : 0, 1);
+			Leaf(To, Way(Around + Random.FRandRange(-0.3f, 0.3f), Random.FRandRange(-0.15f, 0.3f)), Width * (bWoody ? 1.9f : 1.35f), Width, Random.FRandRange(0.15f, 0.4f),
+				FMath::Lerp(Own, FLinearColor(1.7f, 1.35f, 0.6f), FMath::Pow(Random.FRand(), 4.f)) * Random.FRandRange(0.85f, 1.12f), 1);
 		}
 	}
 
@@ -1787,6 +1956,10 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 		if (Variety.Name == FName(TEXT("litter")))
 		{
 			AddLitter(Description, Group, Variety, ShapeRandom);
+		}
+		else if (OnWoodFloor(Variety.Name))
+		{
+			AddFloorPlant(Description, Group, Variety, ShapeRandom);
 		}
 		else if (LiesFlat(Variety.Name))
 		{
@@ -1962,6 +2135,21 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 			}
 		}
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(Material, FName(TEXT("Blade"))));
+		if (OnWoodFloor(Variety.Name))
+		{
+			Mesh->SetNumSourceModels(1);
+			Mesh->GetSourceModel(0).BuildSettings.bRecomputeNormals = false;
+			Mesh->GetNaniteSettings().bEnabled = true;
+			Mesh->GetNaniteSettings().ShapePreservation = ENaniteShapePreservation::PreserveArea;
+			float Furthest = 0;
+			for (const FVertexID Id : Description.Vertices().GetElementIDs())
+			{
+				Furthest = FMath::Max(Furthest, Positions[Id].Size());
+			}
+			// Drawn into the root before it is culled, so a point may move as far as it stands from it.
+			Material->MaxWorldPositionOffsetDisplacement = Furthest * Variety.ScaleMax * 1.3f + 12;
+			UMaterialEditingLibrary::RecompileMaterial(Material);
+		}
 		if (bNear)
 		{
 			Mesh->SetNumSourceModels(1);
@@ -2022,7 +2210,7 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 		Origin->Constant = FLinearColor(0, 0, 0);
 		UMaterialExpressionTransformPosition* Root = Node<UMaterialExpressionTransformPosition>(Material, -900, 1150);
 		Root->Input.Connect(0, Origin);
-		Root->TransformSourceType = Variety.Name == FName(TEXT("near")) ? TRANSFORMPOSSOURCE_Instance : TRANSFORMPOSSOURCE_Local;
+		Root->TransformSourceType = Variety.Name == FName(TEXT("near")) || OnWoodFloor(Variety.Name) ? TRANSFORMPOSSOURCE_Instance : TRANSFORMPOSSOURCE_Local;
 		Root->TransformType = TRANSFORMPOSSOURCE_World;
 		UMaterialExpression* BladeRoot = Root;
 		if (!LiesFlat(Variety.Name))
@@ -2331,8 +2519,8 @@ float clumpHeight=1; float2 clumpLean=0;
 }
 lean+=clumpLean;
 float stature=clamp(Growth.b*2*spread*clumpHeight,0.40,2.0);
-)") + WornShape + TEXT(R"(
-return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) ? TEXT("0.0") : TEXT("1.0")) + TEXT(R"(,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
+)") + (Variety.Name == FName(TEXT("branch")) ? TEXT("stature=1;\n") : OnWoodFloor(Variety.Name) ? TEXT("stature=spread;\n") : TEXT("")) + WornShape + TEXT(R"(
+return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) || Variety.Name == FName(TEXT("branch")) ? TEXT("0.0") : TEXT("1.0")) + TEXT(R"(,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
 ;)");
 			UMaterialExpression* FinalOffset = Offset;
 			// Leaves blow onto a path; nothing that grows stands on one.
@@ -2972,7 +3160,7 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 // Last year's leaves, scanned: damp and dark in one place, dry and pale in the next.
 float3 leaf=lerp(Leaves,LeavesTurned,turn);
 // The scan is of dry leaves on a bright day; on a wood's floor they are damp, duller and part rotted.
-leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.42,0.85,n);
+leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.40,0.82,n)*clamp(1+edge*1.5,0.55,1.5);
 // Out in the open the bare places are trodden earth, not fallen leaves.
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
@@ -3209,6 +3397,11 @@ float a; VN(m/2.3,a); float b; VN(m/9.0+7.0,b);
 float patch=a*0.55+b*0.45;
 %s)"), Manifest.TileSizeCm / 100, 13.7 * Index, Manifest.Turf.Varieties[Index].Name == FName(TEXT("litter"))
 						? TEXT("return max(0.33*smoothstep(0.25,0.75,patch)*smoothstep(0.30,0.80,Growth.g)*step(0.999,Growth.r),(0.35+0.65*smoothstep(0.25,0.65,patch))*(1-smoothstep(0.02,0.10,Growth.b))*(1-smoothstep(0.3,0.8,Growth.g)));")
+						: OnWoodFloor(Manifest.Turf.Varieties[Index].Name)
+							// Shade is marked by a sward height below any open turf's; bare trodden earth has none either, but is not shade.
+							? *FString::Printf(TEXT("float shade=(1-smoothstep(0.40,0.45,Growth.b))*(1-step(Growth.b,0.10)*smoothstep(0.3,0.8,Growth.g)); return shade*%s;"),
+								Manifest.Turf.Varieties[Index].Name == FName(TEXT("fern")) ? TEXT("smoothstep(0.52,0.70,patch)")
+								: Manifest.Turf.Varieties[Index].Name == FName(TEXT("branch")) ? TEXT("(0.35+0.65*patch)") : TEXT("(0.15+0.85*smoothstep(0.32,0.66,patch))"))
 						: TEXT("return (0.06+0.94*smoothstep(0.52,0.68,patch))*step(0.999,Growth.r);"));
 				}
 				if (Manifest.Turf.Varieties[Index].Name == FName(TEXT("near")) && RootFallback)
