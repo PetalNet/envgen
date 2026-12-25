@@ -12,6 +12,7 @@
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
@@ -200,7 +201,9 @@ void AEnvGenEnvironment::Apply()
 	if (ASkyLight* Sky = FirstActor<ASkyLight>(World))
 	{
 		const double Moved = BeamLux * (1.0 - Direct) * FMath::Sin(FMath::DegreesToRadians(BeamHeightDeg));
-		Sky->GetLightComponent()->SetIntensity(float(FMath::Clamp(1.0 + Moved / FMath::Max(SkyLux, 1e-6), 1.0, 3.0)));
+		Sky->GetLightComponent()->SetIntensity(float(FMath::Clamp(1.0 + Moved / FMath::Max(SkyLux, 1e-6), 1.0, 4.5)));
+		// Light through cloud is close to white, where the open sky's is blue; a camera set for it shows it neutral.
+		Sky->GetLightComponent()->SetLightColor(FMath::Lerp(FLinearColor::White, FLinearColor(1.0f, 0.93f, 0.82f), float(1.0 - Direct)));
 	}
 
 	if (AVolumetricCloud* Clouds = FirstActor<AVolumetricCloud>(World))
@@ -249,7 +252,9 @@ void AEnvGenEnvironment::Apply()
 			// A camera in failing light is left under what a meter would ask for, more so the less light there is:
 			// dusk darkens by degrees from a lit street's worth of light down to moonlight, and night looks like night.
 			const double Dim = FMath::Clamp(FMath::Log2(400.0 / FMath::Max(GroundLux, 1e-4)) / FMath::Log2(400.0 / 0.3), 0.0, 1.0);
-			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Dim;
+			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Dim
+				// Under cloud the sky is most of the light and all of the glare: a photographer opens up for the ground.
+				- 0.6 * (1.0 - Direct) * (1.0 - Dim);
 			Post->Settings.bOverride_AutoExposureMinBrightness = true;
 			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
 			// In shade the camera may open up to this far below the open-ground exposure, as the build allows.
@@ -565,9 +570,46 @@ void AEnvGenEnvironment::ReadControlPort()
 	}
 }
 
+void AEnvGenEnvironment::RefreshShadows(float DeltaSeconds)
+{
+	// The engine keeps the shadows it has drawn. Just after a start or a jump it draws them from the coarse shapes that
+	// are loaded first, and a coarse hillside kept that way shades the fine one. Drawing them once more when the detail
+	// is in, and again every so often on the move, costs a frame each; not keeping any costs every frame dearly.
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (!Player || !Player->PlayerCameraManager)
+	{
+		return;
+	}
+	constexpr double AfreshEveryCm = 4000;
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	if (FVector::DistSquared(Eye, ShadowsFrom) > FMath::Square(AfreshEveryCm))
+	{
+		ShadowsFrom = Eye;
+		ShadowsDue = 1.0f;
+		ShadowsDueAgain = 4.0f;
+	}
+	bool bNow = false;
+	for (float* Due : {&ShadowsDue, &ShadowsDueAgain})
+	{
+		if (*Due > 0)
+		{
+			*Due -= DeltaSeconds;
+			bNow |= *Due <= 0;
+		}
+	}
+	ADirectionalLight* Sun = bNow ? FirstActor<ADirectionalLight>(GetWorld()) : nullptr;
+	if (Sun)
+	{
+		// A sun that has moved casts its shadows afresh; a fiftieth of a degree, there and back, is never seen.
+		bSunNudged = !bSunNudged;
+		Sun->AddActorWorldRotation(FRotator(0, bSunNudged ? 0.02 : -0.02, 0));
+	}
+}
+
 void AEnvGenEnvironment::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	RefreshShadows(DeltaSeconds);
 	const float Before = StandingWater;
 	const float Full = FMath::Clamp(Conditions.Rain * 1.5f, 0.0f, 1.0f);
 	StandingWater = StandingWater < Full ? FMath::Min(Full, StandingWater + DeltaSeconds * Conditions.Rain / FMath::Max(FillSeconds, 0.01f))

@@ -450,7 +450,7 @@ def test_grass_mask_uses_landscape_east_north_axes(tmp_path):
     mask = np.asarray(Image.open(tmp_path / "out" / stage["grass_mask"]))
 
     def at(east, north):
-        return mask[int((east / TILE.size_m + 0.5) * 2048), int((north / TILE.size_m + 0.5) * 2048)]
+        return mask[int((east / TILE.size_m + 0.5) * mask.shape[0]), int((north / TILE.size_m + 0.5) * mask.shape[1])]
 
     assert at(50, 100) == 0
     assert at(100, 50) == 255

@@ -217,9 +217,10 @@ float straw=saturate((Albedo.g-Albedo.b)/max(Albedo.g,1e-3)*2.5-0.6)*saturate((1
 float growing=max(green,0.75*straw);
 base=lerp(base,luma*float3(0.78,1.28,0.36),LIVING*growing*saturate(Lush*(0.55+0.3*tuft)));
 base=lerp(base,luma*float3(1.30,1.17,0.80),LIVING*max(green,straw)*saturate(Dormant*(0.75+0.5*tuft)));
-float3 colour=base*lerp(1.0,0.62,Wet);
+// A leaf is waxed, not porous: rain deepens it a little and beads on it, where soil drinks it and goes dark.
+float3 colour=base*lerp(float3(1,1,1),lerp(float3(0.62,0.62,0.62),float3(0.86,0.90,0.78),BLADE),Wet);
 // Drying ground loses its shine well before its darkness.
-float rough=Rough*lerp(1.0,0.42,Wet*Wet);
+float rough=Rough*lerp(1.0,lerp(0.42,0.85,BLADE),Wet*Wet);
 float a,b; VN(Here.xy/310.0,a); VN(Here.xy/83.0,b);
 float lie=a*0.72+b*0.28;
 float level=saturate((N.z-0.9925)*300.0);
@@ -235,14 +236,14 @@ float cover=up*smoothstep(drift-0.05,drift+0.05,Snow*1.35-0.02);
 #undef VN
 #undef H
 WeatherRough=lerp(rough,0.78,cover);
-return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bLiving ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("POOLS"), bBlade || Low ? TEXT("0.0") : TEXT("1.0"))
+return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bLiving ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("BLADE"), bBlade ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("POOLS"), bBlade || Low ? TEXT("0.0") : TEXT("1.0"))
 				// Standing water: a soaked margin round it, the bottom seen through a few cm of it, then only silt.
 				.Replace(TEXT("STANDING"), Low ? *FString::Printf(TEXT(R"(
 // Dry: earth bleaches as it bakes, and dust drifts onto whatever is hard, deepest in its low places and cracks.
 float dry=1.0-saturate(Wet*1.6), hard=(1.0-Earth)*(1.0-saturate(green*1.5));
 colour=lerp(colour,colour*float3(1.22,1.17,1.08),Earth*dry*smoothstep(0.25,0.7,a));
 colour*=1.0-0.62*Split;
-float dust=hard*dry*(0.30*smoothstep(0.42,0.75,n*0.55+b*0.25+tuft*0.2)+0.50*saturate(Low/2.5)*smoothstep(0.2,0.6,tuft)); 
+float dust=hard*dry*(0.14*smoothstep(0.42,0.75,n*0.55+b*0.25+tuft*0.2)+0.50*saturate(Low/2.5)*smoothstep(0.2,0.6,tuft)); 
 colour=lerp(colour,float3(0.215,0.178,0.132)*(0.75+0.5*b),dust); rough=lerp(rough,0.95,dust);
 // Wet: the same earth is dark, slick mud, smoothest where it has been standing in water, and the dust runs into hollows.
 float slick=Earth*saturate(Wet*1.3)*smoothstep(0.25,0.65,a*0.6+b*0.4+saturate((Low+1.0)/4.0)*0.3);
