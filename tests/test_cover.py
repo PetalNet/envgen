@@ -190,7 +190,7 @@ def test_a_remote_canopy_raster_is_read_by_window_once_and_then_the_build_works_
     assert again["sources"]["canopy_height"]["bytes_fetched"] == 0 and "cover" in again["stages_reused"]
 
 
-def test_the_surround_colour_leaves_out_canopy_the_raster_shows(tmp_path):
+def test_the_surround_is_drawn_whatever_the_photo_shows_there(tmp_path):
     h.write_dem(tmp_path / "dem.tif", spacing=2.0, margin=260.0)
     wood = (-200, -200, -40, 326)  # a dark wood west of the tile, 160 m wide
     west, north = h.WEST - 300, h.SOUTH + h.SIZE_M + 300
@@ -200,15 +200,20 @@ def test_the_surround_colour_leaves_out_canopy_the_raster_shows(tmp_path):
     h.write_raster(tmp_path / "imagery.tif", rgb, west, north, 1.0)
     write_canopy(tmp_path / "canopy.tif", [(*wood, 15)], extent=300)
 
-    def wood_colour(name, extra):
+    def colours(name, extra):
         out = tmp_path / name
         manifest = build(h.write_site(tmp_path, sources=sources(**extra), context={"size_m": 504}), out)
         surround = np.asarray(Image.open(out / manifest["context"]["colour"])).astype(int)
         # Layout is [east, north]; the surround starts 189 m west of the tile, so the wood is its first 149 m.
-        return surround[int(75 / 504 * 512), 256].mean()
+        middle, across = surround.shape[1] // 2, surround.shape[0]
+        band = slice(middle - across // 16, middle + across // 16)
+        return surround[int(75 / 504 * across)][band].mean(), surround[int(200 / 504 * across)][band].mean()
 
-    assert wood_colour("plain", {}) < 60
-    assert wood_colour("masked", CANOPY) > 150
+    # The dark wood in the photo is never seen in the ground; only a canopy raster says that trees stand there.
+    wood, field = colours("plain", {})
+    assert wood == pytest.approx(field, rel=0.08) and wood > 120
+    wood, field = colours("masked", CANOPY)
+    assert wood < 0.9 * field
 
 
 def test_shadows_need_the_day_the_imagery_was_taken(tmp_path, capsys):
