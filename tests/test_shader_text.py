@@ -28,3 +28,10 @@ def test_no_shader_uses_a_macro_it_has_undefined():
               for block in re.findall(r'R"\((.*?)\)"', path.read_text(encoding="utf-8"), re.S)]
     assert len(blocks) > 10
     assert {name: wrong for name, block in blocks if (wrong := used_after_undefined(block))} == {}
+
+
+def test_no_shader_reuses_the_name_of_the_shared_wear_functions():
+    # EnvGenPavingWear.h is pasted ahead of other shader text and declares `wear`.
+    clashes = [(path.name, line.strip()) for path in SOURCE.rglob("*.cpp")
+               for line in path.read_text(encoding="utf-8").splitlines() if re.search(r"\bwear\s*=[^=]", line)]
+    assert clashes == []

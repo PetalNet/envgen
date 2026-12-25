@@ -160,7 +160,7 @@ struct Noise {
 };
 Noise n;
 float2 q=P.xy*.01;
-float broad=n.value(q*.35), wear=n.value(q*2.7);
+float broad=n.value(q*.35), scuff=n.value(q*2.7);
 float visible=saturate(1-length(fwidth(q*140)));
 float aggregate=lerp(.5,n.hash(floor(q*140)),visible);
 float modulation=.90+.14*broad+.12*(aggregate-.5);
@@ -191,10 +191,10 @@ if (%d==2) {
  crack=max(crack,broken); modulation*=1-.45*broken;
  moss=grime*smoothstep(.5,.75,n.value(q*.45+17.))*(.35+.5*n.value(q*14.));
  float stain=smoothstep(.62,.9,n.value(q*.9+11.))*n.value(q*5.);
- modulation*=(.88+.20*slab)*(.94+.18*(wear-.5)+.10*(n.value(q*11)-.5))*(1-.17*grime)*(1-.22*stain);
+ modulation*=(.88+.20*slab)*(.94+.18*(scuff-.5)+.10*(n.value(q*11)-.5))*(1-.17*grime)*(1-.22*stain);
 }
-if (%d==3) modulation*=.9+.16*wear;
-if (%d==4) modulation*=.80+.32*wear;
+if (%d==3) modulation*=.9+.16*scuff;
+if (%d==4) modulation*=.80+.32*scuff;
 if (%d==5) modulation=1;
 #if %d
 float3 colour=PaintColour*modulation;
@@ -222,7 +222,7 @@ colour*=clamp(1+(AsphaltScan/max(AsphaltMean,0.001)-1)*1.5,0.3,2.0);
 colour=lerp(wear.Paving(colour,p,1.0,pixel),wear.Under(RubbleScan,p),wear.Broken(p,1.0));
 #endif
 colour=lerp(colour,float3(.085,.082,.045),moss*.6);
-return float4(colour,saturate(%.5f+.08*(wear-.5)+.08*crack));
+return float4(colour,saturate(%.5f+.08*(scuff-.5)+.08*crack));
 )HLSL"), Finish.Pattern, Finish.Pattern, IsTinted(Name) ? 1 : 0, Finish.Pattern, Finish.Pattern, Finish.Pattern,
 			PaintImage ? 1 : 0, Finish.Albedo.R, Finish.Albedo.G, Finish.Albedo.B,
 			Name.StartsWith(TEXT("grass_paint_")) ? 1 : 0, PaintImage ? 1 : 0, IsTinted(Name) ? 1 : 0, Finish.Pattern == 1 ? 1 : 0, EnvGenPavingView, Finish.Roughness);
