@@ -159,8 +159,16 @@ def identify(source: Source, tile: Tile, crs: str, cache: Path, get=_get) -> dic
     return entry
 
 
+# Further than this from any return at all, the survey did not look (or looked at water): it says nothing there.
+UNSEEN_M = 15.0
+
+
 def rasterise(points: np.ndarray, tile: Tile, elevation_m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(height above ground, ground gap), north-up at CELL_M. `elevation_m` is the elevation model on that grid."""
+    """(height above ground, ground gap), north-up at CELL_M. `elevation_m` is the elevation model on that grid.
+
+    A survey ends where its work unit ends, often inside a tile. Past that the height is NaN, not open ground, and
+    the gap is zero: the elevation model there came from another survey, not from guessing under a roof.
+    """
     cells = round(tile.size_m / CELL_M)
     columns = np.floor((points[:, 0] - tile.west) / CELL_M).astype(int)
     rows = np.floor((tile.north - points[:, 1]) / CELL_M).astype(int)
@@ -173,6 +181,9 @@ def rasterise(points: np.ndarray, tile: Tile, elevation_m: np.ndarray) -> tuple[
     if not measured.any():
         raise RuntimeError("the lidar source has no ground-classified returns inside the tile")
     gap = ndimage.distance_transform_edt(~measured) * CELL_M
+    unseen = ndimage.distance_transform_edt(~np.isfinite(highest)) * CELL_M > UNSEEN_M
+    height[unseen] = np.nan
+    gap[unseen] = 0.0
     return height.astype(np.float32), gap.astype(np.float32)
 
 

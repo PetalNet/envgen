@@ -1,4 +1,5 @@
 #include "EnvGenEnvironment.h"
+#include "EnvGenSiteInfo.h"
 #include "EnvGenTracks.h"
 
 #include "Components/DirectionalLightComponent.h"
@@ -51,7 +52,7 @@ namespace
 	constexpr double NightUnderStops = 3.5;
 	constexpr double ShadeStops = 0.7;
 	// Under a closed canopy there is a twentieth of the light or less. A camera there opens up to this many stops.
-	constexpr double DeepShadeStops = 2.8;
+	constexpr double DeepShadeStops = 2.0;
 
 	double AirMass(double ElevationDeg)
 	{
@@ -541,9 +542,16 @@ void AEnvGenEnvironment::ReadControlPort()
 				FHitResult Ground;
 				FCollisionQueryParams Query(TEXT("EnvGenView"), true);
 				Query.AddIgnoredActor(Player->GetPawn());
-				if (GetWorld()->LineTraceSingleByChannel(Ground, Spot + FVector(0, 0, 1000000.0), Spot - FVector(0, 0, 1000000.0), ECC_WorldStatic, Query))
+				// The first thing under the sky that is not a tree or a post: paving is ground too.
+				while (GetWorld()->LineTraceSingleByChannel(Ground, Spot + FVector(0, 0, 1000000.0), Spot - FVector(0, 0, 1000000.0), ECC_WorldStatic, Query))
 				{
-					Spot.Z = Ground.Location.Z;
+					const AActor* Met = Ground.GetActor();
+					if (!Met || !Met->ActorHasTag(EnvGenStandingTag()) || Met->ActorHasTag(FName(TEXT("EnvGenPaving"))))
+					{
+						Spot.Z = Ground.Location.Z;
+						break;
+					}
+					Query.AddIgnoredActor(Met);
 				}
 				Spot.Z += FCString::Atod(*Parts[2]) * 100.0;
 				const FRotator Facing(Parts.Num() > 4 ? FCString::Atod(*Parts[4]) : 0.0, Parts.Num() > 3 ? FCString::Atod(*Parts[3]) : 0.0, 0.0);

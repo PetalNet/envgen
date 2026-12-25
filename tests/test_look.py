@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from envgen.drawn import pavement_tone
 from envgen import light, surface
 from envgen.build import build
 from envgen.site import SiteError
@@ -185,7 +186,10 @@ def test_with_a_reflectance_raster_the_colour_map_is_each_class_at_its_measured_
     )
     # Out here the low-pass is as wide as a strip of paving, so the two pavings blend; neither is the grass's level.
     assert around(20, 60) == pytest.approx(grass, rel=0.25)
-    assert asphalt[0] < around(52, 60)[0] < around(78, 60)[0] < concrete[0] and around(78, 60)[0] > 0.15
+    # Far paving is drawn as dark as the near ground's shader draws it.
+    level = lambda colour: float(pavement_tone(np.array(colour)).mean())
+    assert level(asphalt) < around(52, 60)[0] < around(78, 60)[0] < level(concrete) * 1.05
+    assert around(78, 60)[0] > 0.75 * level(concrete)
 
     # A raster in other units, or one that does not cover the tile, is refused, not quietly dropped.
     h.write_raster(tmp_path / "reflectance.tif", measured[::-1] * 10000, west, north, 6.0)

@@ -2970,14 +2970,16 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 					}
 					Litter->Code = FString(EnvGenWoodFloor) + TEXT(R"(float luma=dot(Pattern,float3(0.3,0.6,0.1));
 // Last year's leaves, scanned: damp and dark in one place, dry and pale in the next.
-float3 leaf=lerp(Leaves,LeavesTurned,turn)*lerp(0.62,1.12,n);
+float3 leaf=lerp(Leaves,LeavesTurned,turn);
+// The scan is of dry leaves on a bright day; on a wood's floor they are damp, duller and part rotted.
+leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.42,0.85,n);
 // Out in the open the bare places are trodden earth, not fallen leaves.
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
 // not the bright green of a lawn in the sun.
 float shaded=(1-smoothstep(0.40,0.45,Growth.b))*(1-wood);
 float lawnLuma=dot(Lawn,float3(0.3,0.6,0.1));
-float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.55);
+float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.2);
 return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 					SurfaceAlbedo = Litter;
 				}
@@ -3807,7 +3809,9 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNorm
 			++Placed;
 			if (Tree.TrunkDiameterM > 0 && Tree.CrownRatio > 0)
 			{
-				const double HeightCm = Tree.HeightM * 100, CrownCm = HeightCm * Tree.CrownRatio;
+				// A crown is only solid above a person's head: nobody meets an invisible wall under a small tree.
+				constexpr double HeadroomCm = 230;
+				const double HeightCm = Tree.HeightM * 100, CrownCm = FMath::Clamp(HeightCm - HeadroomCm, HeightCm * 0.1, HeightCm * Tree.CrownRatio);
 				Solid->AddInstance(FTransform(FRotator::ZeroRotator, Foot + FVector(0, 0, (HeightCm - CrownCm) / 2), FVector(Tree.TrunkDiameterM, Tree.TrunkDiameterM, (HeightCm - CrownCm) / 100)), true);
 				Solid->AddInstance(FTransform(FRotator::ZeroRotator, Foot + FVector(0, 0, HeightCm - CrownCm / 2), FVector(Tree.CrownRadiusM * 2, Tree.CrownRadiusM * 2, CrownCm / 100)), true);
 			}

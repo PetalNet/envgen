@@ -254,3 +254,29 @@ def test_far_pavement_is_as_dark_as_near_pavement():
     assert np.ptp(pale) < 0.02
     source = (Path(__file__).parents[1] / "unreal/Plugins/EnvGen/Source/EnvGenEditor/Private/EnvGenLevelBuild.cpp").read_text(encoding="utf-8")
     assert "(0.150*(1.0-exp(-luma/0.150))/max(luma,0.001))" in source  # the same curve as the near ground
+
+
+def test_ground_the_lidar_never_looked_at_is_not_open_ground():
+    from envgen import cover
+
+    second = np.full((200, 200), 18.0, np.float32)  # a wood from edge to edge
+    lidar_m = second.copy()
+    lidar_m[:80] = np.nan  # the survey stops here
+    lidar_m[150:, :60] = 0.0  # and here it looked, and found a clearing the older model has wrong
+    height, report = cover.combine(lidar_m, second)
+    assert np.isfinite(height).all()
+    assert (height[:80] == 18).all() and (height[170:, :40] == 0).all()
+    assert report["lidar_looked_fraction"] == pytest.approx(0.6)
+
+
+def test_a_wood_with_no_open_ground_still_gets_a_lawns_colour():
+    from envgen import surface
+
+    crowns = np.full((3, 400), 0.035)
+    photo = np.full((3, 400), 0.1)
+    shares = np.ones((1, 400))
+    for sunlit in (np.zeros(400), np.ones(400)):  # no ground seen, and crowns mistaken for ground
+        fit = surface.fit_reflectance(photo, crowns, shares, sunlit, ["grass"])
+        assert fit["curves"]["grass"]["pixels"] == 0
+        assert 0.06 < fit["curves"]["grass"]["luminous_reflectance"]["p50"] < 0.085
+        assert fit["priors"]

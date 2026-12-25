@@ -583,6 +583,27 @@ REFLECTANCE_CHECKS = (
 )
 
 
+# What a class takes when the tile shows no sunlit ground of it to measure, as in a wood: linear colours at the
+# luminous reflectance of the same library's green lawn, a dry loam and worn asphalt.
+CLASS_PRIOR = {GRASS: (0.060, 0.080, 0.038), SOIL: (0.200, 0.155, 0.112), PAVED: (0.150, 0.145, 0.138)}
+# Open grass measuring under this share of the library's lawn is not open grass: it is crowns, dark with their own shade.
+CROWN_DARK_SHARE = 0.65
+
+
+def _prior_curve(name: str) -> dict:
+    colour = [float(value) for value in CLASS_PRIOR.get(name, CLASS_PRIOR[SOIL])]
+    level = float(luminous(np.array(colour)))
+    return {
+        "gain": colour,
+        "gamma": [0.0, 0.0, 0.0],
+        "range": [[value, value] for value in colour],
+        "median_reflectance": colour,
+        "luminous_reflectance": {"p10": level, "p50": level, "p90": level},
+        "pixels": 0,
+        "rms_log_residual": [0.0, 0.0, 0.0],
+    }
+
+
 def class_luminance(rgb: np.ndarray, labels: np.ndarray, shown: np.ndarray, names: list[str]) -> dict[str, dict]:
     """Each class's sunlit linear luminance (10th, 50th, 90th percentile) and mean colour in linear light."""
     if rgb.shape[0] < 3:
@@ -679,17 +700,30 @@ def fit_reflectance(
     pixels that are one class and in sunlight. The measurement sets the level; the photo places the pattern.
     """
     valid = np.isfinite(photo).all(axis=0) & np.isfinite(measured).all(axis=0) & (photo > 0).all(axis=0)
-    valid &= (measured > 0).all(axis=0) & (sunlit >= PURE_SUNLIT)
-    if valid.sum() < PURE_MIN_PIXELS:
+    valid &= (measured > 0).all(axis=0)
+    usable = int(valid.sum())
+    valid &= sunlit >= PURE_SUNLIT
+    # Under a wood hardly any ground is sunlit, and nothing is wrong with the raster.
+    wooded = usable >= PURE_MIN_PIXELS and (sunlit >= PURE_SUNLIT).sum() < PURE_MIN_PIXELS
+    if valid.sum() < PURE_MIN_PIXELS and not wooded:
         raise ValueError(
             f"the reflectance raster has {int(valid.sum())} usable pixels over the tile's sunlit ground; "
             f"{PURE_MIN_PIXELS} are needed. Check its extent, its bands and its no-data value"
         )
-    if np.quantile(measured[:, valid], 0.99) > REFLECTANCE_MAX:
+    if np.quantile(measured[:, (np.isfinite(measured).all(axis=0) & (measured > 0).all(axis=0)) if wooded else valid], 0.99) > REFLECTANCE_MAX:
         raise ValueError("the reflectance raster is not on a 0 to 1 scale; apply its scale and offset first")
     curves, checks, priors, own = {}, [], [], set()
     for index, name in enumerate(names):
         pure = valid & (shares[index] >= PURE_SHARE)
+        if wooded:
+            curves[name] = _prior_curve(name)
+            priors.append(f"prior: {name} has no sunlit ground to measure; it takes a library colour")
+            continue
+        lawn = next(level for each, _, level, _ in REFLECTANCE_CHECKS if each == GRASS)
+        if name == GRASS and float(np.median(luminous(measured[:, pure if pure.sum() >= PURE_MIN_PIXELS else valid]))) < CROWN_DARK_SHARE * lawn:
+            curves[name] = _prior_curve(name)
+            priors.append("prior: what reads as open grass is as dark as crowns; grass takes a library colour")
+            continue
         if pure.sum() < PURE_MIN_PIXELS:
             priors.append(f"prior: {name} has too few pure reflectance pixels; it takes the fit over all ground")
             pure = valid

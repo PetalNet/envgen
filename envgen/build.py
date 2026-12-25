@@ -60,7 +60,7 @@ from .site import (
 
 # Part of every stage key. Bump it by hand when a code change alters a stage's output for the same
 # inputs (frame.py and the resampling included); nothing detects that automatically.
-PIPELINE_VERSION = 22
+PIPELINE_VERSION = 23
 
 GROWTH_CONTROL_FILES = (
     "turf_growth.png", "turf_condition.png", "turf_colour_condition.png", "turf_near_condition.png",
@@ -335,7 +335,7 @@ def build_trees(
         covers["survey"] = np.where(inside, above > cutoff, np.nan)
         seen_by["survey"] = adds
     if lidar_height is not None:
-        covers["lidar"] = (lidar_height > cutoff).astype(np.float32)
+        covers["lidar"] = np.where(np.isfinite(lidar_height), lidar_height > cutoff, np.nan).astype(np.float32)
         seen_by["lidar"] = lidar_height > cutoff
     if canopy:
         second, _ = _fill_gaps(_on_grid(canopy, site.crs, tile, Resampling.bilinear)[0], "canopy height")
@@ -1056,7 +1056,8 @@ def build_macro_colour(
             surface.apply_curve(colour, curves[layer["name"]]) for colour, layer in zip(passed, layers, strict=True)
         ]
         for index, layer in enumerate(layers):
-            if reflectance and layer["name"] in surface.SEASONAL:
+            # A class with no pixel of its own on the raster has nothing there to follow: those pixels are crowns.
+            if reflectance and layer["name"] in surface.SEASONAL and curves[layer["name"]].get("pixels", 1):
                 by_class[index], measured[layer["name"]] = _measured_colour(
                     by_class[index], shares[index], sunlit, tile, crs, reflectance, reflectance_bands, sigma * spacing
                 )
