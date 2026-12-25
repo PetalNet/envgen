@@ -9,6 +9,8 @@
 #include "Engine/World.h"
 #include "EnvGenAtmosphere.h"
 #include "EnvGenEnvironment.h"
+#include "EnvGenTracks.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "EnvGenGameMode.h"
 #include "EnvGenPaths.h"
 #include "EnvGenWeather.h"
@@ -283,6 +285,8 @@ bool BuildEnvGenWorld(const FString& WorldManifestPath, FString& Error)
 	Environment->Conditions.DayOfYear = Lighting.DayOfYear;
 	Environment->Conditions.SolarTimeHours = float(Lighting.SolarTimeHours);
 	Environment->Parameters = EnvGenConditionsCollection();
+	Environment->Tracks->Parameters = Environment->Parameters;
+	Environment->Tracks->Target = EnvGenTracksMap();
 	EnvGenAddPrecipitation(World);
 
 	UMaterial* FarMaterial = MakeFarMaterial(Packages);

@@ -1,5 +1,10 @@
 #include "EnvGenStreetscape.h"
+#include "EnvGenPavingWear.h"
+#include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "EnvGenPaths.h"
+#include "EnvGenWeather.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Components/StaticMeshComponent.h"
@@ -145,7 +150,7 @@ namespace
 		Pattern->OutputType = CMOT_Float4;
 		// Frequencies and finish colours are material priors, never placement evidence. Filter the aggregate when
 		// its cells are smaller than a pixel, keeping distant asphalt from turning into a shimmering stipple.
-		Pattern->Code = FString::Printf(TEXT(R"HLSL(
+		Pattern->Code = (Finish.Pattern == 1 || Finish.Pattern == 5 ? FString(EnvGenPavingWear) : Finish.Pattern == 2 ? FString(EnvGenPavingWear) + EnvGenSlabWear : FString()) + FString::Printf(TEXT(R"HLSL(
 struct Noise {
  float hash(float2 p) { return frac(sin(dot(p,float2(127.1,311.7)))*43758.5453); }
  float value(float2 p) {
@@ -155,45 +160,15 @@ struct Noise {
 };
 Noise n;
 float2 q=P.xy*.01;
-float broad=n.value(q*.35), wear=n.value(q*2.7);
+float broad=n.value(q*.35), scuff=n.value(q*2.7);
 float visible=saturate(1-length(fwidth(q*140)));
 float aggregate=lerp(.5,n.hash(floor(q*140)),visible);
 float modulation=.90+.14*broad+.12*(aggregate-.5);
 float crack=0;
-if (%d==1) {
- float2 turned=float2(q.x*.8-q.y*.6,q.x*.6+q.y*.8), other=float2(q.x*.34+q.y*.94,q.y*.34-q.x*.94);
- float stones=lerp(.5,(n.value(turned*35)+n.value(other*61+7.3)+n.value(q*97+3.1))/3,1-smoothstep(.25,1.,length(fwidth(q*35))));
- float close=1-smoothstep(.012,.075,length(fwidth(q)));
- modulation*=.74+.52*stones+.10*(wear-.5)+close*(.22*(wear-.5)+.18*(stones-.5));
- float2 warp=q+float2(sin(q.y*.8),sin(q.x*.7))*.24;
- float2 seam=abs(frac(warp/4)-.5)*4;
- float fw=max(length(fwidth(q)),.0001);
- crack=(1-smoothstep(max(0.,.008-fw),.008+fw,min(seam.x,seam.y)))*min(1.,.008/fw)*step(.62,n.value(q*.13));
- modulation*=1-.62*crack;
-}
-if (%d==2) {
- // Slabs lie along the road where the mesh says how (TintB.y is their size in metres), else on the map's grid.
-#if %d
- bool laid=TintB.y>0;
- float size=laid?TintB.y:1.5;
- float2 s=laid?Slab.xy:q/1.5;
-#else
- bool laid=false;
- float size=1.5;
- float2 s=q/1.5;
-#endif
- float2 joint=(.5-abs(frac(s)-.5))*size;
- float fw=max(length(fwidth(q)),.0001);
- crack=(1-smoothstep(max(0.,.012-fw),.012+fw,min(joint.x,joint.y)))*min(1.,.012/fw);
- modulation*=1-.48*crack;
- // Slabs weather apart: each its own shade, mottled and stained, darker along the joints where water sits.
- float2 id=floor(s); float slab=n.hash(laid?id-16*floor(id/16):id);
- float grime=1-smoothstep(.0,.12,min(joint.x,joint.y));
- float stain=smoothstep(.62,.9,n.value(q*.9+11.))*n.value(q*5.);
- modulation*=(.93+.12*slab)*(.94+.14*(wear-.5)+.08*(n.value(q*11)-.5))*(1-.10*grime)*(1-.22*stain);
-}
-if (%d==3) modulation*=.9+.16*wear;
-if (%d==4) modulation*=.80+.32*wear;
+if (%d==1) modulation=1;
+if (%d==2) modulation=1;
+if (%d==3) modulation*=.9+.16*scuff;
+if (%d==4) modulation*=.80+.32*scuff;
 if (%d==5) modulation=1;
 #if %d
 float3 colour=PaintColour*modulation;
@@ -214,10 +189,261 @@ colour=lerp(float3(.065,.08,.0375)*modulation,colour,fade);
 #if %d
 colour*=lerp(float3(1,1,1),float3(TintRG.x,TintRG.y,TintB.x),.20);
 #endif
-return float4(colour,saturate(%.5f+.08*(wear-.5)+.08*crack));
-)HLSL"), Finish.Pattern, Finish.Pattern, IsTinted(Name) ? 1 : 0, Finish.Pattern, Finish.Pattern, Finish.Pattern,
+#if %d
+float3 Here=P;
+%s
+colour*=clamp(1+(AsphaltScan/max(AsphaltMean,0.001)-1)*1.5,0.3,2.0);
+colour=lerp(wear.Paving(colour,p,1.0,pixel),wear.Under(RubbleScan,p),wear.Broken(p,1.0));
+#endif
+#if %d
+float3 Here=P;
+%s
+float4 look=slab.Look(colour,Cement/max(CementMean,0.001),Stones/max(StonesMean,0.001),p,s,size,pixel);
+return look;
+#endif
+#if %d
+// Paint wears off the tops of the stones first, faster where wheels cross it, and goes with the asphalt under it.
+float3 Here=P;
+%s
+float age=wear.Age(p), grit=wear.VN(p/0.006)*0.45+wear.VN(p/0.019)*0.33+wear.VN(p/0.07)*0.22;
+float gone=saturate(0.14+0.24*age+0.62*(wear.VN(p/1.7+3.0)*0.6+wear.VN(p/0.33)*0.4-0.42));
+float held=smoothstep(gone-0.05,gone+0.05,grit)*(1.0-wear.Broken(p,1.0))*(1.0-smoothstep(0.2,0.6,wear.Cracks(p,age,0.0,pixel).x));
+float close_=saturate(1.6-pixel/0.008);
+Coverage=lerp(1.0,held,close_);
+colour=lerp(colour,dot(colour,float3(0.3,0.6,0.1)),0.12)*(0.66+0.26*wear.VN(p/0.9+7.0)+0.14*grit);
+colour=lerp(colour,float3(0.13,0.125,0.115),(1.0-close_)*smoothstep(0.25,0.75,gone));
+#endif
+return float4(colour,saturate(%.5f+.08*(scuff-.5)+.08*crack));
+)HLSL"), Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern,
 			PaintImage ? 1 : 0, Finish.Albedo.R, Finish.Albedo.G, Finish.Albedo.B,
-			Name.StartsWith(TEXT("grass_paint_")) ? 1 : 0, PaintImage ? 1 : 0, IsTinted(Name) ? 1 : 0, Finish.Roughness);
+			Name.StartsWith(TEXT("grass_paint_")) ? 1 : 0, PaintImage ? 1 : 0, IsTinted(Name) ? 1 : 0, Finish.Pattern == 1 ? 1 : 0, EnvGenPavingView,
+			Finish.Pattern == 2 ? 1 : 0, EnvGenSlabPlace, Finish.Pattern == 5 ? 1 : 0, EnvGenPavingView, Finish.Roughness);
+		if (Finish.Pattern == 1)
+		{
+			// The same scans as the ground's own paving, by place, so a road and the lot beside it are one material.
+			const auto Scan = [&](const TCHAR* TextureName, double RepeatCm, bool bNormal, int32 Mip = -1) -> UMaterialExpression*
+			{
+				UTexture2D* Texture = FindObject<UTexture2D>(nullptr, *FString::Printf(TEXT("/Game/EnvGen/Generated/%s.%s"), TextureName, TextureName));
+				if (!Texture) return nullptr;
+				auto* Uv = CastChecked<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+				Uv->OutputType = CMOT_Float2;
+				Uv->Inputs.Empty();
+				FCustomInput& At = Uv->Inputs.AddDefaulted_GetRef();
+				At.InputName = TEXT("P");
+				At.Input.Connect(0, Position);
+				Uv->Code = FString::Printf(TEXT("return P.xy/%.3f;"), RepeatCm);
+				auto* Sample = CastChecked<UMaterialExpressionTextureSample>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSample::StaticClass()));
+				Sample->Texture = Texture;
+				Sample->SamplerType = bNormal ? SAMPLERTYPE_Normal : SAMPLERTYPE_Color;
+				Sample->SamplerSource = SSM_Wrap_WorldGroupSettings;
+				Sample->Coordinates.Connect(0, Uv);
+				if (Mip >= 0)
+				{
+					Sample->MipValueMode = TMVM_MipLevel;
+					Sample->ConstMipValue = Mip;
+				}
+				return Sample;
+			};
+			UMaterialExpression* AsphaltNormal = Scan(TEXT("T_paved_Normal"), 300, true);
+			UMaterialExpression* RubbleNormal = Scan(TEXT("T_rubble_Normal"), 200, true);
+			for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("AsphaltScan"), Scan(TEXT("T_paved_Colour"), 300, false)),
+				TPair<const TCHAR*, UMaterialExpression*>(TEXT("AsphaltMean"), Scan(TEXT("T_paved_Colour"), 300, false, 11)),
+				TPair<const TCHAR*, UMaterialExpression*>(TEXT("RubbleScan"), Scan(TEXT("T_rubble_Colour"), 200, false))})
+			{
+				if (!Pair.Value || !AsphaltNormal || !RubbleNormal) return nullptr;
+				FCustomInput& ScanInput = Pattern->Inputs.AddDefaulted_GetRef();
+				ScanInput.InputName = Pair.Key;
+				ScanInput.Input.Connect(0, Pair.Value);
+			}
+			Material->bTangentSpaceNormal = false;
+			auto* Tilted = CastChecked<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+			Tilted->OutputType = CMOT_Float3;
+			Tilted->Inputs.Empty();
+			auto* Up = CastChecked<UMaterialExpressionVertexNormalWS>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionVertexNormalWS::StaticClass()));
+			for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), Position), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Up"), Up),
+				TPair<const TCHAR*, UMaterialExpression*>(TEXT("Asphalt"), AsphaltNormal), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Rubble"), RubbleNormal)})
+			{
+				FCustomInput& TiltInput = Tilted->Inputs.AddDefaulted_GetRef();
+				TiltInput.InputName = Pair.Key;
+				TiltInput.Input.Connect(0, Pair.Value);
+			}
+			Tilted->Code = FString(EnvGenPavingWear) + EnvGenPavingView + TEXT("if (Up.z<0.7) return Up; float2 tilt=lerp(Asphalt.xy,Rubble.xy*1.3,wear.Broken(p,1.0)); [branch] if (pixel<0.06) tilt+=wear.Tilt(p,1.0,pixel); return normalize(Up+float3(tilt,0));");
+			UMaterialEditingLibrary::ConnectMaterialProperty(Tilted, TEXT(""), MP_Normal);
+			auto* Sunk = CastChecked<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+			Sunk->OutputType = CMOT_Float1;
+			Sunk->Inputs.Empty();
+			auto* Flat = CastChecked<UMaterialExpressionWorldPosition>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionWorldPosition::StaticClass()));
+			Flat->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
+			FCustomInput& SunkAt = Sunk->Inputs.AddDefaulted_GetRef();
+			SunkAt.InputName = TEXT("Here");
+			SunkAt.Input.Connect(0, Flat);
+			UTexture2D* Basins = FindObject<UTexture2D>(nullptr, *(EnvGenGeneratedPath() / TEXT("T_Basins.T_Basins")));
+			UMaterialExpressionTextureSample* Basin = nullptr;
+			if (Basins)
+			{
+				// The map is laid out like the height map: across is north, down is east.
+				auto* Uv = CastChecked<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+				Uv->OutputType = CMOT_Float2;
+				Uv->Inputs.Empty();
+				FCustomInput& At = Uv->Inputs.AddDefaulted_GetRef();
+				At.InputName = TEXT("P");
+				At.Input.Connect(0, Flat);
+				Uv->Code = FString::Printf(TEXT("return (P.xy-float2(%.3f,%.3f))/%.3f;"), EnvGenBasinFrame.X, EnvGenBasinFrame.Y, EnvGenBasinFrame.Z);
+				Basin = CastChecked<UMaterialExpressionTextureSample>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSample::StaticClass()));
+				Basin->Texture = Basins;
+				Basin->SamplerType = SAMPLERTYPE_LinearGrayscale;
+				Basin->Coordinates.Connect(0, Uv);
+				Basin->MipValueMode = TMVM_MipLevel;
+				Basin->ConstMipValue = 0;
+			}
+			auto* Low = CastChecked<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+			Low->OutputType = CMOT_Float1;
+			Low->Inputs.Empty();
+			Low->Desc = EnvGenLowDesc();
+			FCustomInput& LowAt = Low->Inputs.AddDefaulted_GetRef();
+			LowAt.InputName = TEXT("Here");
+			LowAt.Input.Connect(0, Flat);
+			for (UMaterialExpressionCustom* Reader : {Sunk, Low})
+			{
+				if (!Basin) break;
+				FCustomInput& In = Reader->Inputs.AddDefaulted_GetRef();
+				In.InputName = TEXT("Basin");
+				In.Input.Connect(1, Basin);
+			}
+			FCustomInput& Fill = Sunk->Inputs.AddDefaulted_GetRef();
+			Fill.InputName = TEXT("Puddles");
+			UMaterialParameterCollection* Conditions = EnvGenConditionsCollection();
+			auto* Puddles = CastChecked<UMaterialExpressionCollectionParameter>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCollectionParameter::StaticClass()));
+			Puddles->Collection = Conditions;
+			Puddles->ParameterName = TEXT("Puddles");
+			Puddles->ParameterId = Conditions->GetParameterId(TEXT("Puddles"));
+			Fill.Input.Connect(0, Puddles);
+			const FString Depth = Basin ? FString::Printf(TEXT("Basin*%.4f"), EnvGenBasinFrame.W) : FString(TEXT("0.0"));
+			for (const TCHAR* Name : {TEXT("Earth"), TEXT("Split")})
+			{
+				FCustomOutput& Output = Low->AdditionalOutputs.AddDefaulted_GetRef();
+				Output.OutputName = Name;
+				Output.OutputType = CMOT_Float1;
+			}
+			Low->RebuildOutputs();
+			Low->Code = FString(EnvGenPavingWear) + FString::Printf(TEXT("Earth=wear.Broken(Here.xy*0.01,1.0)*0.5; Split=0; return %s+wear.Dent(Here.xy*0.01,1.0,0.0015)*100.0;"), *Depth);
+			// Water lies level: the road's geometry rises to its surface where the road is below it, though no higher
+			// than the road was laid, so that paint stays on top.
+			Sunk->Code = FString(EnvGenPavingWear) + FString::Printf(TEXT("float rise=-wear.Dent(Here.xy*0.01,1.0,0.0015)*100.0;\n[branch] if (Puddles>0.02) rise=max(rise,min(0.0,%s-%s));\nreturn saturate(1.0+rise/%.4f);"), *Depth, EnvGenWaterDown, EnvGenPavingDepthCm);
+			UMaterialEditingLibrary::ConnectMaterialProperty(Sunk, TEXT(""), MP_Displacement);
+			Material->bEnableTessellation = true;
+			Material->DisplacementScaling.Magnitude = EnvGenPavingDepthCm;
+			Material->DisplacementScaling.Center = 1.f;
+			Material->bEnableDisplacementFade = true;
+			Material->DisplacementFadeRange.StartSizePixels = 6.f;
+			Material->DisplacementFadeRange.EndSizePixels = 2.f;
+			Material->SetUsageByFlag(MATUSAGE_Nanite, true);
+		}
+		if (Finish.Pattern == 2)
+		{
+			const auto Coordinates = [&](int32 Channel)
+			{
+				auto* Node = CastChecked<UMaterialExpressionTextureCoordinate>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureCoordinate::StaticClass()));
+				Node->CoordinateIndex = Channel;
+				return Node;
+			};
+			const auto Feed = [](UMaterialExpressionCustom* Node, const TCHAR* InputName, UMaterialExpression* From, int32 Output = 0)
+			{
+				FCustomInput& In = Node->Inputs.AddDefaulted_GetRef();
+				In.InputName = InputName;
+				In.Input.Connect(Output, From);
+			};
+			const auto Custom = [&](ECustomMaterialOutputType Type)
+			{
+				auto* Node = CastChecked<UMaterialExpressionCustom>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+				Node->OutputType = Type;
+				Node->Inputs.Empty();
+				return Node;
+			};
+			auto* Up = CastChecked<UMaterialExpressionVertexNormalWS>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionVertexNormalWS::StaticClass()));
+			UMaterialExpression* Laid = Coordinates(2);
+			UMaterialExpression* InSlabs = Coordinates(3);
+			const auto Place = [&](UMaterialExpressionCustom* Node, bool bHere)
+			{
+				if (bHere) Feed(Node, TEXT("Here"), Position);
+				Feed(Node, TEXT("N"), Up);
+				Feed(Node, TEXT("Laid"), Laid);
+				if (bHere) Feed(Node, TEXT("Slab"), InSlabs);
+			};
+			// A scan laid on whichever face this is, so the side of a kerb is not a smear of its top. Without the scans
+			// (a test's bare project) the concrete keeps its wear and loses its grain.
+			const auto Scan = [&](const TCHAR* TextureName, double RepeatCm, bool bNormal, int32 Mip = -1) -> UMaterialExpression*
+			{
+				UTexture2D* Texture = FindObject<UTexture2D>(nullptr, *FString::Printf(TEXT("/Game/EnvGen/Generated/%s.%s"), TextureName, TextureName));
+				if (!Texture)
+				{
+					auto* Plain = CastChecked<UMaterialExpressionConstant3Vector>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionConstant3Vector::StaticClass()));
+					Plain->Constant = bNormal ? FLinearColor(0, 0, 1) : FLinearColor::White;
+					return Plain;
+				}
+				UMaterialExpressionCustom* Uv = Custom(CMOT_Float2);
+				Feed(Uv, TEXT("P"), Position);
+				Feed(Uv, TEXT("N"), Up);
+				Uv->Code = FString::Printf(TEXT("return (abs(N.z)>0.7?P.xy:float2(dot(P.xy,float2(-N.y,N.x)),P.z))/%.3f;"), RepeatCm);
+				auto* Sample = CastChecked<UMaterialExpressionTextureSample>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSample::StaticClass()));
+				Sample->Texture = Texture;
+				Sample->SamplerType = bNormal ? SAMPLERTYPE_Normal : SAMPLERTYPE_Color;
+				Sample->SamplerSource = SSM_Wrap_WorldGroupSettings;
+				Sample->Coordinates.Connect(0, Uv);
+				if (Mip >= 0)
+				{
+					Sample->MipValueMode = TMVM_MipLevel;
+					Sample->ConstMipValue = Mip;
+				}
+				return Sample;
+			};
+			// The cement's own mean is taken over a hand's breadth, so its larger blotches do not repeat across a street.
+			Feed(Pattern, TEXT("Cement"), Scan(TEXT("T_cement_Colour"), 210, false));
+			Feed(Pattern, TEXT("CementMean"), Scan(TEXT("T_cement_Colour"), 210, false, 9));
+			Feed(Pattern, TEXT("Stones"), Scan(TEXT("T_stones_Colour"), 200, false));
+			Feed(Pattern, TEXT("StonesMean"), Scan(TEXT("T_stones_Colour"), 200, false, 11));
+			Feed(Pattern, TEXT("N"), Up);
+			Feed(Pattern, TEXT("Laid"), Laid);
+			Material->bTangentSpaceNormal = false;
+			UMaterialExpressionCustom* Tilted = Custom(CMOT_Float3);
+			Place(Tilted, true);
+			Feed(Tilted, TEXT("CementTilt"), Scan(TEXT("T_cement_Normal"), 210, true));
+			Feed(Tilted, TEXT("StonesTilt"), Scan(TEXT("T_stones_Normal"), 200, true));
+			Tilted->Code = FString(EnvGenPavingWear) + EnvGenSlabWear + EnvGenSlabPlace + TEXT(R"HLSL(
+float2 sx=float2(1/1.5,0), sy=float2(0,top?1/1.5:0), a=ddx(s), b=ddy(s); float turn=px.x*py.y-px.y*py.x;
+if (laid && abs(turn)>1e-12) { sx=(a*py.y-b*px.y)/turn; sy=(b*px.x-a*py.x)/turn; }
+float2 tilt=lerp(CementTilt.xy,StonesTilt.xy*1.3,slab.Worn(p,s));
+[branch] if (pixel<0.05) tilt+=slab.Slope(p,s,sx,sy,size,pixel);
+return normalize(N+(top?float3(tilt,0):float3(-N.y*tilt.x,N.x*tilt.x,tilt.y)));)HLSL");
+			UMaterialEditingLibrary::ConnectMaterialProperty(Tilted, TEXT(""), MP_Normal);
+			// Rain stands in a slab's joints and in whatever dips the ground under it has.
+			UMaterialExpressionCustom* Low = Custom(CMOT_Float1);
+			Low->Desc = EnvGenLowDesc();
+			Place(Low, true);
+			FString Depth = TEXT("0.0");
+			if (UTexture2D* Basins = FindObject<UTexture2D>(nullptr, *(EnvGenGeneratedPath() / TEXT("T_Basins.T_Basins"))))
+			{
+				UMaterialExpressionCustom* Uv = Custom(CMOT_Float2);
+				Feed(Uv, TEXT("P"), Position);
+				Uv->Code = FString::Printf(TEXT("return (P.xy-float2(%.3f,%.3f))/%.3f;"), EnvGenBasinFrame.X, EnvGenBasinFrame.Y, EnvGenBasinFrame.Z);
+				auto* Basin = CastChecked<UMaterialExpressionTextureSample>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSample::StaticClass()));
+				Basin->Texture = Basins;
+				Basin->SamplerType = SAMPLERTYPE_LinearGrayscale;
+				Basin->Coordinates.Connect(0, Uv);
+				Basin->MipValueMode = TMVM_MipLevel;
+				Basin->ConstMipValue = 0;
+				Feed(Low, TEXT("Basin"), Basin, 1);
+				Depth = FString::Printf(TEXT("Basin*%.4f"), EnvGenBasinFrame.W);
+			}
+			for (const TCHAR* OutputName : {TEXT("Earth"), TEXT("Split")})
+			{
+				FCustomOutput& Output = Low->AdditionalOutputs.AddDefaulted_GetRef();
+				Output.OutputName = OutputName;
+				Output.OutputType = CMOT_Float1;
+			}
+			Low->RebuildOutputs();
+			Low->Code = FString(EnvGenPavingWear) + EnvGenSlabWear + EnvGenSlabPlace + FString::Printf(TEXT("Earth=0; Split=0; return %s+slab.Sink(p,s,size,pixel)*100.0;"), *Depth);
+		}
 		if (IsTinted(Name))
 		{
 			// The per-vertex photo tint rides in UV channels 1 and 2: vertex colours would be stored sRGB-encoded.
@@ -243,7 +469,7 @@ return float4(colour,saturate(%.5f+.08*(wear-.5)+.08*crack));
 			AlphaInput.InputName = TEXT("PaintAlpha");
 			AlphaInput.Input.Connect(4, Sample);
 		}
-		if (Name.StartsWith(TEXT("grass_paint_")))
+		if (Name.StartsWith(TEXT("grass_paint_")) || Finish.Pattern == 5)
 		{
 			Material->BlendMode = BLEND_Masked;
 			Material->OpacityMaskClipValue = .333f;
@@ -1842,7 +2068,8 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 		UStaticMesh* Mesh = Asset<UStaticMesh>(FString::Printf(TEXT("SM_Streetscape_%04d"), Index), Packages);
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(Materials[MaterialKey], FName(*Name)));
 		// Terrain-contact surfaces retain their exact planes; solid props use Nanite.
-		Mesh->GetNaniteSettings().bEnabled = Name != TEXT("chainlink") && Name != TEXT("net") && (bCollision || bAnchored);
+		// Asphalt is Nanite too, because only Nanite geometry is displaced into real potholes and cracks.
+		Mesh->GetNaniteSettings().bEnabled = Name == TEXT("asphalt") || (Name != TEXT("chainlink") && Name != TEXT("net") && (bCollision || bAnchored));
 		Mesh->GetNaniteSettings().FallbackPercentTriangles = 1;
 		Mesh->GetNaniteSettings().FallbackRelativeError = 0;
 		if (IsTinted(Name))

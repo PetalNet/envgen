@@ -3,6 +3,13 @@ import numpy as np
 from envgen import turf
 
 
+def _full_but_for_bare_spots(packed, inside):
+    """Turf at full density everywhere in `inside` but a few spots worn to earth, which carry height zero."""
+    bare = packed[2] == 0
+    assert np.all(packed[0][inside & ~bare] == 1) and np.all(packed[0][inside & bare] == 0)
+    assert bare[inside].mean() < 0.05
+
+
 def test_tuft_footprints_stay_inside_grass_at_a_diagonal_paved_edge():
     rows, columns = np.indices((64, 64))
     grass = (columns > rows).astype(np.float32)
@@ -17,7 +24,7 @@ def test_tuft_footprints_stay_inside_grass_at_a_diagonal_paved_edge():
     widest_m = max(v["radius_cm"] for v in turf.describe()["varieties"]) / 100
     supported = packed[0] > 0
     assert to_paving_m[supported].min() > widest_m
-    assert np.all(packed[0, columns > rows + 1] == 1)
+    _full_but_for_bare_spots(packed, columns > rows + 1)
     assert packed[:2, columns <= rows].max() == 0
 
 
@@ -30,7 +37,7 @@ def test_photo_wear_shortens_continuous_grass_without_growing_on_paving():
     packed, report = turf.growth(grass, ratio, flat, flat, 0.5, 7)
 
     assert packed[:2, :, :12].max() == 0
-    assert np.all(packed[0, :, 12:] == 1)
+    _full_but_for_bare_spots(packed, np.indices(grass.shape)[1] >= 12)
     assert packed[2, 12:-12, 20:40].mean() < packed[2, 12:-12, 60:80].mean()
     assert np.array_equal(packed, turf.growth(grass, ratio, flat, flat, 0.5, 7)[0])
     assert report["priors"] and np.isfinite(packed).all()
@@ -68,7 +75,7 @@ def test_path_majority_cells_do_not_place_tufts_but_grass_keeps_full_density():
     packed, _ = turf.growth(grass, np.zeros((3, 32, 32)), flat, flat, 0.5, 7)
 
     assert packed[:2, :, :12].max() == 0
-    assert np.all(packed[0, :, 12:] == 1)
+    _full_but_for_bare_spots(packed, np.indices(grass.shape)[1] >= 12)
 
 
 def test_paving_far_from_the_grass_edge_does_not_receive_the_fringe_height_boost():
@@ -77,7 +84,7 @@ def test_paving_far_from_the_grass_edge_does_not_receive_the_fringe_height_boost
     flat = np.zeros(grass.shape)
     packed, _ = turf.growth(grass, np.zeros((3, *grass.shape)), flat, flat, 1, 7)
 
-    assert np.all(packed[0, :, :12] == 1)
+    _full_but_for_bare_spots(packed, np.indices(grass.shape)[1] < 12)
     assert packed[:2, :, 12:].max() == 0
     assert packed[2, :, -3:].mean() < packed[2, :, 11:13].mean()
 

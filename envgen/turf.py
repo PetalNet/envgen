@@ -24,7 +24,10 @@ GROWTH_SETTINGS = {
     "patch_m": 1.2,
     "fringe_m": 2.0,
     "density_range": [1.0, 1.0],
-    "height_range": [0.85, 1.5],
+    "height_range": [0.85, 1.75],
+    # Trodden and failed spots: this share of open turf, in ragged patches about this wide, more beside paths.
+    "bare_share": 0.018,
+    "bare_m": 0.45,
     "relief_m": 6.0,
     # A wood, not a tree: canopy over this share of the ground within woodland_reach_m, over at least this area.
     "woodland_cover": 0.6,
@@ -141,6 +144,21 @@ def shade_sward(shade: np.ndarray, canopy: np.ndarray, cell_m: float, seed: int)
     return (rank < kept) | (shade <= 0)
 
 
+def _bumps(rng: np.random.Generator, shape: tuple[int, int], sigma: float) -> np.ndarray:
+    """Smooth unevenness about `sigma` cells across, of unit spread."""
+    field = ndimage.gaussian_filter(rng.standard_normal(shape).astype(np.float32), sigma)
+    return field / max(float(field.std()), 1e-6)
+
+
+def bare_spots(open_turf: np.ndarray, fringe: np.ndarray, cell_m: float, rng: np.random.Generator) -> np.ndarray:
+    """Where turf has worn through to earth: small ragged patches, in company, likeliest beside an edge."""
+    if not open_turf.any():
+        return np.zeros(open_turf.shape, bool)
+    size = GROWTH_SETTINGS["bare_m"] / cell_m
+    field = _bumps(rng, open_turf.shape, size) + 0.9 * _bumps(rng, open_turf.shape, 14 * size) + 0.8 * fringe
+    return open_turf & (field > np.quantile(field[open_turf], 1 - GROWTH_SETTINGS["bare_share"]))
+
+
 def growth(
     grass: np.ndarray,
     log_ratio: np.ndarray,
@@ -173,9 +191,11 @@ def growth(
     rng = np.random.default_rng(seed)
     noise = ndimage.gaussian_filter(rng.standard_normal(grass.shape), sigma)
     noise = np.clip(noise / max(float(noise.std()), 1e-6), -2, 2) / 2
+    # No lawn is one height: it grows in clumps a stride wide, and better in some parts than others.
+    uneven = _bumps(rng, grass.shape, 0.5 / cell_m) * 0.6 + _bumps(rng, grass.shape, 5.0 / cell_m) * 0.8
     density = np.ones(grass.shape)
-    tall = np.clip(0.04 + 0.80 * np.maximum(fringe, sheltered) + 0.12 * np.maximum(noise, 0), 0, 1)
-    height = np.clip(0.90 + 0.25 * vigour + 0.25 * np.maximum(fringe, sheltered) + 0.10 * noise + 0.05 * moisture,
+    tall = np.clip(0.04 + 0.80 * np.maximum(fringe, sheltered) + 0.35 * np.maximum(uneven - 0.4, 0), 0, 1)
+    height = np.clip(0.90 + 0.25 * vigour + 0.25 * np.maximum(fringe, sheltered) + 0.10 * noise + 0.16 * uneven + 0.05 * moisture,
                      *GROWTH_SETTINGS["height_range"])
     # Fractional engine placement alone still puts full-sized tufts on path-majority cells.
     # Keep every grass-majority cell at its original density; stop support on the path side.
@@ -185,16 +205,19 @@ def growth(
     shade = woodland(canopy, cell_m)
     sward = shade_sward(shade, canopy, cell_m, seed)
     support = support & sward
+    bare = bare_spots(inside & (shade <= 0), fringe, cell_m, rng)
+    support = support & ~bare
     # Shade grass is short and thin. Its height is held in a band below any open turf, which is also how the
     # ground's finish knows it from a lawn in the sun.
     low, high = GROWTH_SETTINGS["height_range"]
     shaded = 2 * (GROWTH_SETTINGS["shade_height_over_two"][0] + (height - low) / (high - low)
                   * (GROWTH_SETTINGS["shade_height_over_two"][1] - GROWTH_SETTINGS["shade_height_over_two"][0]))
     height = np.where(shade > 0, shaded, height)
-    height = np.where(sward, height, 0.0)
+    height = np.where(sward & ~bare, height, 0.0)
     # Shade grass is fine and wispy, not a rank fringe.
     tall = tall * (1 - 0.7 * shade)
-    packed = np.stack([density * support, tall * support, height / 2])
+    # Height zero with the tall channel full is bare earth in the open; with it empty, a wood's litter.
+    packed = np.stack([density * support, np.where(bare, 1.0, tall * support), height / 2])
     return packed.astype(np.float32), {
         "settings": GROWTH_SETTINGS,
         "photo_green_red_log2_p5_p95": [float(low), float(high)],
@@ -210,7 +233,8 @@ def growth(
             "prior: grass grows taller within 2 m of a surface edge and under canopy higher than 2 m",
             "prior: local hollows favour growth; relief is terrain minus its 6 m low-pass",
             "prior: continuous short sward at the original density; photo surface weights alone reduce coverage",
-            "prior: 1.2 m correlated height noise; height 0.85 to 1.5 times the mowing range",
+            "prior: height noise over 0.5, 1.2 and 5 m; height 0.85 to 1.75 times the mowing range",
+            "prior: under 2 % of open turf is worn to bare earth, more beside edges",
             "prior: 0.14 m tuft footprint clearance plus half a growth-texel diagonal; interior density stays full",
         ],
     }
@@ -235,7 +259,7 @@ NEAR = {"leaf_area_index": 2.0, "blades": 66, "blade_width_cm": [0.29, 0.51], "r
         "blade_shape": {"kind": "bent", "peak_height_factor": [0.25, 0.60],
                         "span_height_ratio": [0.45, 1.20], "arch": [0.05, 0.45],
                         "tip_twist_magnitude_deg": [25.0, 75.0], "cup_depth_half_width": [0.18, 0.36]}}
-CLUMP = {"leaf_area_index": 0.2, "blades": 24, "radius_cm": 22.5, "start_cull_cm": 2500, "end_cull_cm": 6500,
+CLUMP = {"leaf_area_index": 0.2, "blades": 24, "radius_cm": 22.5, "start_cull_cm": 3000, "end_cull_cm": 9000,
          "appear_cm": [800, 1500]}
 TALL = {"leaf_area_index": 0.02, "blades": 8, "radius_cm": 6.0, "start_cull_cm": 2500, "end_cull_cm": 5000}
 CASTS_SHADOW = {"near": True, "clump": False, "tall": False}
@@ -322,9 +346,16 @@ def describe() -> dict:
             {
                 "name": "broadleaf", "blades": 3, "radius_cm": 4.0, "height_cm": [2.0, 4.0],
                 "height_source": "prior: clover-like broadleaf weeds, not a species identified in the imagery",
-                "blade_width_cm": [2.0, 3.0], "leaf_area_index": 0.004,
-                "density_per_100m2": 60.0, "scale": [0.7, 1.3], "start_cull_cm": 400,
-                "end_cull_cm": 800, "appear_cm": [0, 0], "casts_shadow": False,
+                "blade_width_cm": [1.0, 1.8], "leaf_area_index": 0.004,
+                "density_per_100m2": 260.0, "scale": [0.6, 1.2], "start_cull_cm": 800,
+                "end_cull_cm": 2600, "appear_cm": [0, 0], "casts_shadow": False,
+            },
+            {
+                "name": "litter", "blades": 6, "radius_cm": 24.0, "height_cm": [2.0, 5.0],
+                "height_source": "prior: fallen leaves and twigs lying on the sward, under trees and along edges",
+                "blade_width_cm": [2.5, 6.0], "leaf_area_index": 0.06,
+                "density_per_100m2": 260.0, "scale": [0.7, 1.0], "start_cull_cm": 1000,
+                "end_cull_cm": 3500, "appear_cm": [0, 0], "casts_shadow": False,
             },
         ],
         "root_shade": ROOT_SHADE,

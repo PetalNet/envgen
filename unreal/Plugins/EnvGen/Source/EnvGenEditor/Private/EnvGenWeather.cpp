@@ -23,6 +23,10 @@
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialExpressionTime.h"
+#include "EnvGenPavingWear.h"
+#include "EnvGenTracks.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "UObject/Package.h"
 
 namespace
@@ -30,7 +34,7 @@ namespace
 	const TCHAR* CollectionPath = TEXT("/Game/EnvGen/Shared/MPC_Conditions");
 	// What AEnvGenEnvironment writes. Defaults are a dry summer day with no wind.
 	const TPair<const TCHAR*, float> Scalars[] = {
-		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Dormant"), 0.f}, {TEXT("Lush"), 0.7f}, {TEXT("Wetness"), 0.f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
+		{TEXT("Season"), 0.5f}, {TEXT("Leaf"), 1.f}, {TEXT("Autumn"), 0.f}, {TEXT("Dormant"), 0.f}, {TEXT("Lush"), 0.7f}, {TEXT("Wetness"), 0.f}, {TEXT("Puddles"), 0.f}, {TEXT("Dust"), 0.f}, {TEXT("TracksX"), 1.0e8f}, {TEXT("TracksY"), 1.0e8f}, {TEXT("Snow"), 0.f}, {TEXT("Rainfall"), 0.f}, {TEXT("Snowfall"), 0.f}, {TEXT("WindSpeed"), 0.f},
 		{TEXT("WindDirX"), 1.f}, {TEXT("WindDirY"), 0.f}, {TEXT("Daylight"), 1.f}};
 }
 
@@ -75,6 +79,28 @@ UMaterialParameterCollection* EnvGenConditionsCollection()
 	// Saved at once: every tile's materials refer to it, whichever tile is built first.
 	UEditorLoadingAndSavingUtils::SavePackages({Package}, false);
 	return Collection;
+}
+
+UTextureRenderTarget2D* EnvGenTracksMap()
+{
+	const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/RT_Tracks");
+	if (UTextureRenderTarget2D* Existing = LoadObject<UTextureRenderTarget2D>(nullptr, *(FString(Path) + TEXT(".RT_Tracks")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		return Existing;
+	}
+	UPackage* Package = CreatePackage(Path);
+	auto* Map = NewObject<UTextureRenderTarget2D>(Package, TEXT("RT_Tracks"), RF_Public | RF_Standalone);
+	Map->RenderTargetFormat = RTF_RGBA8;
+	Map->ClearColor = FLinearColor(128.f / 255, 128.f / 255, 128.f / 255, 1);
+	Map->AddressX = Map->AddressY = TA_Clamp;
+	Map->bForceLinearGamma = true;
+	Map->SRGB = false;
+	Map->InitAutoFormat(UEnvGenTracks::Pixels, UEnvGenTracks::Pixels);
+	Map->UpdateResourceImmediate(true);
+	FAssetRegistryModule::AssetCreated(Map);
+	Package->MarkPackageDirty();
+	UEditorLoadingAndSavingUtils::SavePackages({Package}, false);
+	return Map;
 }
 
 void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
@@ -141,9 +167,33 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
 				Input.InputName = Other.Key;
 				Input.Input.Connect(0, Other.Value);
 			}
+			// A material that knows its own shape holds water in its low places; others only shine in patches.
+			UMaterialExpression* Low = nullptr;
+			for (UMaterialExpression* Expression : Material->GetExpressions())
+			{
+				if (Expression && Expression->Desc == EnvGenLowDesc()) Low = Expression;
+			}
+			if (Low)
+			{
+				for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Low"), Low), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Puddles"), Scalar(TEXT("Puddles"), 225))})
+				{
+					FCustomInput& Input = Weather->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Pair.Key;
+					Input.Input.Connect(0, Pair.Value);
+				}
+				for (const TPair<const TCHAR*, int32>& Pair : {TPair<const TCHAR*, int32>(TEXT("Earth"), 1), TPair<const TCHAR*, int32>(TEXT("Split"), 2)})
+				{
+					FCustomInput& Input = Weather->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Pair.Key;
+					Input.Input.Connect(Pair.Value, Low);
+				}
+			}
 			FCustomOutput& Gloss = Weather->AdditionalOutputs.AddDefaulted_GetRef();
 			Gloss.OutputName = TEXT("WeatherRough");
 			Gloss.OutputType = CMOT_Float1;
+			FCustomOutput& Under = Weather->AdditionalOutputs.AddDefaulted_GetRef();
+			Under.OutputName = TEXT("WeatherWater");
+			Under.OutputType = CMOT_Float1;
 			// Ground and the plants on it go dormant in winter; a grass blade holds no puddle.
 			const FString Name = Material->GetName();
 			const bool bBlade = Name.StartsWith(TEXT("M_GrassBlade"));
@@ -168,7 +218,8 @@ float growing=max(green,0.75*straw);
 base=lerp(base,luma*float3(0.78,1.28,0.36),LIVING*growing*saturate(Lush*(0.55+0.3*tuft)));
 base=lerp(base,luma*float3(1.30,1.17,0.80),LIVING*max(green,straw)*saturate(Dormant*(0.75+0.5*tuft)));
 float3 colour=base*lerp(1.0,0.62,Wet);
-float rough=Rough*lerp(1.0,0.42,Wet);
+// Drying ground loses its shine well before its darkness.
+float rough=Rough*lerp(1.0,0.42,Wet*Wet);
 float a,b; VN(Here.xy/310.0,a); VN(Here.xy/83.0,b);
 float lie=a*0.72+b*0.28;
 float level=saturate((N.z-0.9925)*300.0);
@@ -176,17 +227,78 @@ float cut=lerp(1.02,0.71,Wet);
 float pool=POOLS*level*(1-green)*smoothstep(cut,cut+0.035,lie)*step(0.02,Wet);
 colour=lerp(colour,colour*0.72,pool);
 rough=lerp(rough,0.03,pool);
-float d1,d2; VN(Here.xy/130.0,d1); VN(Here.xy/37.0,d2);
+WeatherWater=0;
+STANDINGfloat d1,d2; VN(Here.xy/130.0,d1); VN(Here.xy/37.0,d2);
 float drift=n*0.55+d1*0.30+d2*0.15;
 float up=saturate(N.z*2.2-0.7);
 float cover=up*smoothstep(drift-0.05,drift+0.05,Snow*1.35-0.02);
 #undef VN
 #undef H
 WeatherRough=lerp(rough,0.78,cover);
-return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bLiving ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("POOLS"), bBlade ? TEXT("0.0") : TEXT("1.0"));
+return lerp(colour,float3(0.86,0.88,0.92),cover);)")).Replace(TEXT("LIVING"), bLiving ? TEXT("1.0") : TEXT("0.0")).Replace(TEXT("POOLS"), bBlade || Low ? TEXT("0.0") : TEXT("1.0"))
+				// Standing water: a soaked margin round it, the bottom seen through a few cm of it, then only silt.
+				.Replace(TEXT("STANDING"), Low ? *FString::Printf(TEXT(R"(
+// Dry: earth bleaches as it bakes, and dust drifts onto whatever is hard, deepest in its low places and cracks.
+float dry=1.0-saturate(Wet*1.6), hard=(1.0-Earth)*(1.0-saturate(green*1.5));
+colour=lerp(colour,colour*float3(1.22,1.17,1.08),Earth*dry*smoothstep(0.25,0.7,a));
+colour*=1.0-0.62*Split;
+float dust=hard*dry*(0.30*smoothstep(0.42,0.75,n*0.55+b*0.25+tuft*0.2)+0.50*saturate(Low/2.5)*smoothstep(0.2,0.6,tuft)); 
+colour=lerp(colour,float3(0.215,0.178,0.132)*(0.75+0.5*b),dust); rough=lerp(rough,0.95,dust);
+// Wet: the same earth is dark, slick mud, smoothest where it has been standing in water, and the dust runs into hollows.
+float slick=Earth*saturate(Wet*1.3)*smoothstep(0.25,0.65,a*0.6+b*0.4+saturate((Low+1.0)/4.0)*0.3);
+colour=lerp(colour,colour*float3(0.80,0.72,0.62),slick); rough=lerp(rough,0.16+0.22*b,slick);
+[branch] if (Puddles>0.02) {
+ float under=Low-%s-(1.0-N.z)*300.0;
+ float soaked=smoothstep(-3.0,0.0,under+(b-0.5)*1.5);
+ colour*=lerp(1.0,0.66,soaked); rough=lerp(rough,min(rough,0.30),soaked);
+ float water=smoothstep(0.0,0.30,under);
+ colour=lerp(colour,lerp(colour*0.8,lerp(float3(0.045,0.038,0.028),float3(0.115,0.080,0.048),Earth*0.8),saturate(under/(7.0-4.0*Earth))*0.8),water);
+ rough=lerp(rough,0.02,water);
+ // A skin of water still shows the grain under it; only standing water is flat.
+ WeatherWater=smoothstep(0.0,1.2,under); }
+)"), EnvGenWaterDown) : TEXT(""));
 			Weather->RebuildOutputs();
 			Data->BaseColor.Connect(0, Weather);
 			Data->Roughness.Connect(1, Weather);
+			if (Low && Data->Normal.Expression)
+			{
+				// Water lies flat whatever is under it; falling drops ring it and wind ruffles it. Flat is straight up
+				// in the world and in a landscape's own frame alike.
+				auto* Still = CastChecked<UMaterialExpressionCustom>(Make(UMaterialExpressionCustom::StaticClass(), 600));
+				Still->OutputType = CMOT_Float3;
+				Still->Inputs.Empty();
+				FCustomInput& Rough_ = Still->Inputs.AddDefaulted_GetRef();
+				Rough_.InputName = TEXT("Dry");
+				Rough_.Input = static_cast<const FExpressionInput&>(Data->Normal);
+				FCustomInput& Water = Still->Inputs.AddDefaulted_GetRef();
+				Water.InputName = TEXT("Water");
+				Water.Input.Connect(2, Weather);
+				const TPair<const TCHAR*, UMaterialExpression*> Sources[] = {
+					{TEXT("Rainfall"), Scalar(TEXT("Rainfall"), 650)}, {TEXT("Wind"), Scalar(TEXT("WindSpeed"), 675)},
+					{TEXT("WindX"), Scalar(TEXT("WindDirX"), 680)}, {TEXT("WindY"), Scalar(TEXT("WindDirY"), 685)},
+					{TEXT("Seconds"), Make(UMaterialExpressionTime::StaticClass(), 700)},
+					{TEXT("Here"), Make(UMaterialExpressionWorldPosition::StaticClass(), 725)}};
+				for (const auto& Source : Sources)
+				{
+					FCustomInput& Input = Still->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Source.Key;
+					Input.Input.Connect(0, Source.Value);
+				}
+				Still->Code = TEXT(R"(float pixel=max(length(ddx(Here.xy)),length(ddy(Here.xy)));
+[branch] if (Water<=0.001) return Dry;
+float2 tilt=0;
+[branch] if (Rainfall>0.01 && pixel<1.5) for (int k=0;k<3;k++) {
+ float size=11.0+4.0*k; float2 q=Here.xy/size+float2(k*0.37,k*0.71), cell=floor(q);
+ float h=frac(sin(dot(cell,float2(127.1,311.7))+k*7.3)*43758.5453), beat=Seconds*(0.9+0.4*h)+h*9.0, n=floor(beat), age=beat-n;
+ float2 at=0.5+0.25*(frac(sin(float2(dot(cell+n,float2(269.5,183.3)),dot(cell-n,float2(113.5,271.9))))*43758.5453)*2.0-1.0);
+ float falls=step(frac(sin(dot(cell+n*1.7,float2(41.3,289.1)))*43758.5453),Rainfall);
+ float2 away=(q-cell-at)*size; float d=length(away)+0.001, front=age*5.0;
+ tilt+=falls*(away/d)*sin((d-front)*4.2)*exp(-abs(d-front)*1.6)*(1.0-age)*(1.0-age)*0.35*smoothstep(1.5,0.4,pixel); }
+float2 along=float2(WindX,WindY), across=float2(-WindY,WindX); float u=dot(Here.xy,along), v=dot(Here.xy,across), t=Seconds*(12.0+Wind*4.0);
+tilt+=saturate(Wind/9.0)*0.022*smoothstep(3.0,0.6,pixel)*(along*(sin(u*0.9-t*0.9+sin(v*0.23)*2.0)+sin(u*1.7-t*1.4+v*0.4))+across*sin(v*0.7+u*0.8-t));
+return normalize(lerp(Dry,normalize(float3(tilt,1.0)),Water));)");
+				Data->Normal.Connect(0, Still);
+			}
 			Material->PostEditChange();
 			Material->MarkPackageDirty();
 		}
@@ -302,13 +414,13 @@ namespace
 
 	UMaterial* PrecipitationMaterial(TArray<UPackage*>& Created)
 	{
-		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation3");
-		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation3")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/M_Precipitation4");
+		if (UMaterial* Existing = LoadObject<UMaterial>(nullptr, *(FString(Path) + TEXT(".M_Precipitation4")), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			return Existing;
 		}
 		UPackage* Package = CreatePackage(Path);
-		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation3"), RF_Public | RF_Standalone);
+		UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_Precipitation4"), RF_Public | RF_Standalone);
 		Material->BlendMode = BLEND_Translucent;
 		Material->TwoSided = true;
 		Material->TranslucencyLightingMode = TLM_VolumetricNonDirectional;
@@ -354,25 +466,29 @@ namespace
 		UMaterialExpressionCustom* Offset = Custom(600, CMOT_Float3,
 			{{TEXT("Corner"), Corner}, {TEXT("SeedA"), SeedA}, {TEXT("SeedB"), SeedB}, {TEXT("Cam"), Camera}, {TEXT("Here"), Here},
 			 {TEXT("T"), Make(UMaterialExpressionTime::StaticClass(), 500)}, {TEXT("Rain"), Scalar(TEXT("Rainfall"), 520)},
-			 {TEXT("Snow"), Scalar(TEXT("Snowfall"), 540)}, {TEXT("WindX"), Scalar(TEXT("WindDirX"), 560)},
+			 {TEXT("Snow"), Scalar(TEXT("Snowfall"), 540)}, {TEXT("Dust"), Scalar(TEXT("Dust"), 550)}, {TEXT("WindX"), Scalar(TEXT("WindDirX"), 560)},
 			 {TEXT("WindY"), Scalar(TEXT("WindDirY"), 580)}, {TEXT("WindSpeed"), Scalar(TEXT("WindSpeed"), 590)}},
 			*(Box + TEXT(R"(float snow=step(0.5,SeedB.y);
 float rnd=frac(SeedB.y*2.0);
-float alive=step(rnd*0.98+0.01,snow>0.5?Snow:Rain);
+// With no rain falling, the drops' share of the quads carries dust: specks low in the air, tumbling downwind.
+float dust=(snow<0.5&&Rain<0.01)?1.0:0.0;
+float alive=step(rnd*0.98+0.01,snow>0.5?Snow:(dust>0.5?Dust*0.5:Rain));
 float3 wind=float3(WindX,WindY,0)*WindSpeed*100.0*(snow>0.5?0.8:0.3);
 float3 vel=wind+float3(0,0,-(snow>0.5?130.0:850.0)*(0.8+0.4*rnd));
+if(dust>0.5) vel=float3(WindX,WindY,0)*WindSpeed*100.0*(0.35+0.5*rnd);
 float3 p=float3(SeedA.x,SeedA.y,SeedB.x)*Box+vel*T;
 if(snow>0.5) p.xy+=sin(T*1.3+rnd*40.0+float2(0,1.7))*22.0;
 float3 rel=frac((p-Cam)/Box+0.5)-0.5;
 float3 centre=Cam+rel*Box;
 float3 toCam=normalize(Cam-centre);
-float3 along=snow>0.5?float3(0,0,1):normalize(vel);
+if(dust>0.5) { p.z+=sin(T*(0.7+rnd)+rnd*50.0)*35.0; rel=frac((p-Cam)/Box+0.5)-0.5; centre=Cam+rel*Box; alive*=step(rel.z,0.06); toCam=normalize(Cam-centre); }
+float3 along=max(snow,dust)>0.5?float3(0,0,1):normalize(vel);
 float3 across=normalize(cross(along,toCam)+1e-5);
-float2 size=snow>0.5?float2(1.3,1.3)*(0.6+0.8*rnd):float2(0.7,42.0);
+float2 size=snow>0.5?float2(1.3,1.3)*(0.6+0.8*rnd):(dust>0.5?float2(0.35,0.35)*(0.5+rnd):float2(0.7,42.0));
 float3 at=centre+(across*(Corner.x-0.5)*size.x+along*(Corner.y-0.5)*size.y)*alive;
 return at-Here;)")));
-		UMaterialExpressionCustom* Colour = Custom(800, CMOT_Float3, {{TEXT("SeedB"), SeedB}},
-			TEXT("return step(0.5,SeedB.y)>0.5?float3(0.92,0.93,0.95):float3(0.62,0.66,0.70);"));
+		UMaterialExpressionCustom* Colour = Custom(800, CMOT_Float3, {{TEXT("SeedB"), SeedB}, {TEXT("Rain"), Scalar(TEXT("Rainfall"), 820)}},
+			TEXT("return SeedB.y>=0.5?float3(0.92,0.93,0.95):(Rain<0.01?float3(0.34,0.27,0.19):float3(0.62,0.66,0.70));"));
 		UMaterialExpressionCustom* Opacity = Custom(900, CMOT_Float1,
 			{{TEXT("Corner"), Corner}, {TEXT("SeedB"), SeedB}, {TEXT("Cam"), Camera}, {TEXT("Pixel"), Make(UMaterialExpressionWorldPosition::StaticClass(), 950)}},
 			*(Box + TEXT(R"(float snow=step(0.5,SeedB.y);
@@ -397,8 +513,8 @@ return shape*edge*nearby*(snow>0.5?0.95:0.5);)")));
 
 	UStaticMesh* PrecipitationMesh(UMaterial* Material, TArray<UPackage*>& Created)
 	{
-		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation32");
-		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation32")), nullptr, LOAD_NoWarn | LOAD_Quiet))
+		const TCHAR* Path = TEXT("/Game/EnvGen/Shared/Weather/SM_Precipitation42");
+		if (UStaticMesh* Existing = LoadObject<UStaticMesh>(nullptr, *(FString(Path) + TEXT(".SM_Precipitation42")), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
 			return Existing;
 		}
@@ -435,7 +551,7 @@ return shape*edge*nearby*(snow>0.5?0.95:0.5);)")));
 			Description.CreatePolygon(Group, {Corners[0], Corners[3], Corners[2]});
 		}
 		UPackage* Package = CreatePackage(Path);
-		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation32"), RF_Public | RF_Standalone);
+		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, TEXT("SM_Precipitation42"), RF_Public | RF_Standalone);
 		Mesh->GetStaticMaterials().Add(FStaticMaterial(Material, TEXT("Precipitation")));
 		Mesh->GetNaniteSettings().bEnabled = false;
 		Mesh->SetNumSourceModels(1);

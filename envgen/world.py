@@ -60,37 +60,22 @@ def nearest_first(plan: dict) -> list[dict]:
 
 
 def _far_colour(build_dir: Path, manifest: dict) -> np.ndarray:
-    """What the tile looks like from far above, as sRGB-encoded albedo: the photograph itself (vehicles already
-    taken out), brought to the level of the ground colour the near view is built from."""
-    level = np.asarray(Image.open(build_dir / manifest["macro_colour"]["file"]).convert("RGB").resize(
-        (PROXY_PIXELS, PROXY_PIXELS), Image.BILINEAR), dtype=np.float32) / 255.0
-    photo_file = manifest.get("vehicles", {}).get("file")
-    if not photo_file or not (build_dir / photo_file).is_file():
-        return level
-    import rasterio
-    from rasterio.enums import Resampling
-    from rasterio.transform import from_origin
-    from rasterio.warp import reproject
-
-    tile, spacing = manifest["tile"], manifest["tile"]["size_m"] / PROXY_PIXELS
-    photo = np.full((3, PROXY_PIXELS, PROXY_PIXELS), np.nan, dtype=np.float32)
-    with rasterio.open(build_dir / photo_file) as source:
-        for band in range(3):
-            reproject(rasterio.band(source, band + 1), photo[band],
-                      dst_transform=from_origin(tile["west_m"], tile["south_m"] + tile["size_m"], spacing, spacing),
-                      dst_crs=manifest["georeference"]["crs"], dst_nodata=np.nan, resampling=Resampling.average)
-    photo = np.moveaxis(photo, 0, -1)
-    if not np.isfinite(photo).any():
-        return level
-    # The cleaned photo keeps the imagery's own numbers: bytes, even when it is stored as floats.
-    photo = photo / (255.0 if np.nanmax(photo) > 1.5 else 1.0)
-    missing = ~np.isfinite(photo).all(axis=-1)
-    # Channel by channel, in linear light, the photo is scaled so the tile's mean is the ground colour's mean.
-    linear, target = np.clip(photo, 0, 1) ** 2.2, level ** 2.2
-    gain = target[~missing].mean(axis=0) / np.maximum(linear[~missing].mean(axis=0), 1e-4)
-    matched = np.clip(linear * gain, 0, 1) ** (1 / 2.2)
-    matched[missing] = level[missing]
-    return matched
+    """What the tile looks like from far above, as sRGB-encoded albedo: each surface in the colour it is drawn in
+    near by, where the weightmaps lay it. Never the photograph."""
+    size = (PROXY_PIXELS, PROXY_PIXELS)
+    file = manifest.get("ground_tone", manifest["macro_colour"])["file"]
+    # Engine images run [east, north]; the stand-in is north-up.
+    grass = np.asarray(Image.open(build_dir / file).convert("RGB").resize(size, Image.BILINEAR), dtype=np.float32)
+    grass = (np.swapaxes(grass, 0, 1)[::-1] / 255.0) ** 2.2
+    colour, total = np.zeros_like(grass), np.zeros(size, dtype=np.float32)
+    for layer in manifest.get("surface", {}).get("layers", []):
+        share = np.asarray(Image.open(build_dir / layer["file"]).convert("L").resize(size, Image.BOX), dtype=np.float32)
+        share = np.swapaxes(share, 0, 1)[::-1] / 255.0
+        own = grass if layer["name"] == "grass" or "mean_linear_rgb" not in layer else np.asarray(layer["mean_linear_rgb"], np.float32)
+        colour += share[..., None] * own
+        total += share
+    colour = np.where(total[..., None] > 1e-3, colour / np.maximum(total, 1e-3)[..., None], grass)
+    return np.clip(colour, 0, 1) ** (1 / 2.2)
 
 
 def write_proxy(build_dir: Path) -> dict:
