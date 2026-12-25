@@ -158,6 +158,12 @@ public:
 private:
 	void ReadConditionsFile();
 	void ReadControlPort();
+	void RefreshShadows(float DeltaSeconds);
+
+	/** Where the viewer was when shadows were last drawn afresh, and the seconds until they are due again. */
+	FVector ShadowsFrom = FVector(UE_BIG_NUMBER);
+	float ShadowsDue = 0, ShadowsDueAgain = 0;
+	bool bSunNudged = false;
 
 	/** Listens on this machine only for conditions sent as text, when the game is started with -EnvGenControl=PORT. */
 	class FSocket* ControlSocket = nullptr;

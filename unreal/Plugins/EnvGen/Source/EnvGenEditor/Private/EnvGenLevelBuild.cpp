@@ -1306,7 +1306,7 @@ return lerp(EVEN(UV),varied,blend);
 	 * Specular that dies away with distance. Seen low and far off, a field or a lot is all small shadowed gaps and has
 	 * no sheen; one flat surface standing in for it would go white towards the horizon. Water still shines.
 	 */
-	UMaterialExpression* MattWithDistance(UMaterial* Material, UMaterialExpression* Here, UMaterialExpression* Eye, float Near, float Far, float FromCm, float ToCm, int32 X, int32 Y)
+	UMaterialExpression* MattWithDistance(UMaterial* Material, UMaterialExpression* Here, UMaterialExpression* Eye, float Near, float Far, float FromCm, float ToCm, int32 X, int32 Y, float WetShine = 0.3f)
 	{
 		UMaterialExpressionCustom* Specular = Node<UMaterialExpressionCustom>(Material, X, Y);
 		Specular->OutputType = CMOT_Float1;
@@ -1318,7 +1318,7 @@ return lerp(EVEN(UV),varied,blend);
 			Input.InputName = Pair.Key;
 			Input.Input.Connect(0, Pair.Value);
 		}
-		Specular->Code = FString::Printf(TEXT("return max(lerp(%.4f,%.4f,smoothstep(%.1f,%.1f,distance(Here,Eye))),0.3*Wet);"), Near, Far, FromCm, ToCm);
+		Specular->Code = FString::Printf(TEXT("return max(lerp(%.4f,%.4f,smoothstep(%.1f,%.1f,distance(Here,Eye))),%.2f*Wet);"), Near, Far, FromCm, ToCm, WetShine);
 		return Specular;
 	}
 
@@ -2143,7 +2143,7 @@ return float2(a*0.55+b*0.45,smoothstep(0.62,0.86,c*0.55+d*0.45));)");
 		Occlusion->ConstB = 1.f;
 		Occlusion->Alpha.Connect(1, Along);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Occlusion, TEXT(""), MP_AmbientOcclusion);
-		UMaterialExpression* Specular = MattWithDistance(Material, Place, ColourEye, 0.25f, 0.05f, 400, 4000, 100, 350);
+		UMaterialExpression* Specular = MattWithDistance(Material, Place, ColourEye, 0.25f, 0.05f, 400, 4000, 100, 350, 0.08f);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Specular, TEXT(""), MP_Specular);
 		Material->bTangentSpaceNormal = false;
 		UMaterialExpressionVertexNormalWS* BladeNormal = Node<UMaterialExpressionVertexNormalWS>(Material, -500, 200);

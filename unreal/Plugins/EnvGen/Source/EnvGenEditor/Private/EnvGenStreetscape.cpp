@@ -205,13 +205,16 @@ return look;
 // Paint wears off the tops of the stones first, faster where wheels cross it, and goes with the asphalt under it.
 float3 Here=P;
 %s
-float age=wear.Age(p), grit=wear.VN(p/0.006)*0.45+wear.VN(p/0.019)*0.33+wear.VN(p/0.07)*0.22;
+// Each size of grit is turned from the last, so no grid shows, and each fades out as a pixel outgrows it.
+float2 q1=float2(p.x*0.80-p.y*0.60,p.x*0.60+p.y*0.80), q2=float2(p.x*0.28-p.y*0.96,p.x*0.96+p.y*0.28);
+float age=wear.Age(p), grit=0.5+(wear.VN(q1/0.0043)-0.5)*0.42*saturate(0.007/pixel)+(wear.VN(q2/0.013+5.0)-0.5)*0.40*saturate(0.02/pixel)
+ +(wear.VN(q1/0.041+9.0)-0.5)*0.36*saturate(0.06/pixel)+(wear.VN(q2/0.15+2.0)-0.5)*0.24;
 float gone=saturate(0.14+0.24*age+0.62*(wear.VN(p/1.7+3.0)*0.6+wear.VN(p/0.33)*0.4-0.42));
-float held=smoothstep(gone-0.05,gone+0.05,grit)*(1.0-wear.Broken(p,1.0))*(1.0-smoothstep(0.2,0.6,wear.Cracks(p,age,0.0,pixel).x));
-float close_=saturate(1.6-pixel/0.008);
-Coverage=lerp(1.0,held,close_);
+float held=smoothstep(gone-0.09,gone+0.09,grit)*(1.0-wear.Broken(p,1.0))*(1.0-smoothstep(0.2,0.6,wear.Cracks(p,age,0.0,pixel).x));
+// Where it is thin it is stained rather than missing; only bare patches are cut away.
+Coverage=lerp(1.0,held,saturate(1.6-pixel/0.02));
 colour=lerp(colour,dot(colour,float3(0.3,0.6,0.1)),0.12)*(0.66+0.26*wear.VN(p/0.9+7.0)+0.14*grit);
-colour=lerp(colour,float3(0.13,0.125,0.115),(1.0-close_)*smoothstep(0.25,0.75,gone));
+colour=lerp(colour,float3(0.15,0.145,0.13),0.75*(1.0-held));
 #endif
 return float4(colour,saturate(%.5f+.08*(scuff-.5)+.08*crack));
 )HLSL"), Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern, Finish.Pattern,
