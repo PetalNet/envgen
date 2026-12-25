@@ -432,7 +432,30 @@ void FStyle::AddDetails(const TArray<TArray<FVector2D>>& Rings, double RoofZ, co
 						Box(At+FVector(0, 0, Side*73*Scale), Tangent, Out, FVector(128*WindowRatio, 8, 9*Scale), Trim, Emit);
 					}
 					Box(At, Tangent, Out, FVector(128*WindowRatio, 4, 137*Scale), Window, Emit);
-					if (!bEnd) { Box(At+Out*2, Tangent, Out, FVector(4, 4, 140*Scale), DarkMetal, Emit); }
+					{
+						// No two windows are left alike: a blind part way down, curtains drawn aside, or nothing. They
+						// share the glass's finish, so they read as hanging behind the pane. Drawn from where the
+						// window stands, never from anything seen at this building.
+						FRandomStream Chance(int32(GetTypeHash(FIntVector(FMath::RoundToInt(Point.X*10), FMath::RoundToInt(Point.Y*10), Floor))));
+						const double Wide = 128*WindowRatio, High = 137*Scale, Drawn = Chance.FRand();
+						const float Tone = Chance.FRandRange(0.7f, 1.1f);
+						const FLinearColor Cloth = Chance.FRand() < 0.7f ? FLinearColor(0.27f*Tone, 0.26f*Tone, 0.235f*Tone, Glass)
+							: FLinearColor(0.15f*Tone, 0.145f*Tone, 0.14f*Tone, Glass);
+						if (Drawn < 0.42)
+						{
+							const double Down = High*(Chance.FRand() < 0.25f ? 0.98 : Chance.FRandRange(0.15f, 0.7f));
+							Box(At+Out*0.4+FVector(0, 0, (High-Down)*0.5), Tangent, Out, FVector(Wide, 4, Down), Cloth, Emit);
+						}
+						else if (bHouse && Drawn < 0.8)
+						{
+							const double Cover = Wide*Chance.FRandRange(0.14f, 0.3f);
+							for (const double Side : {-1.0, 1.0})
+							{
+								Box(At+Out*0.4+Tangent*(Side*(Wide-Cover)*0.5), Tangent, Out, FVector(Cover, 4, High), Cloth, Emit);
+							}
+						}
+					}
+					if (!bEnd) { Box(At+Out*2.5, Tangent, Out, FVector(4, 4, 140*Scale), DarkMetal, Emit); }
 					// A sill stands a hand's width proud of the wall; deeper, its shadow reads as a dark panel under the window.
 					Box(At-FVector(0, 0, 81*Scale)+Out*5, Tangent, Out, FVector(156*WindowRatio, 14, 9*Scale), Trim, Emit);
 				}
@@ -511,20 +534,43 @@ float2 aa = max(fwidth(uv), 0.0005);
 float shade = 1;
 if (kind == 1) {
     // A brick is 200 by 65 mm in a 10 mm joint; the joint is pale, and no two bricks fired quite alike.
+    // Mortar is measured over the pixel's own footprint, so a wall keeps its courses as far as they can be seen
+    // and then turns into their average, with no distance at which the brick goes out.
     float row = floor(uv.y / 0.075);
-    float2 cell = float2(uv.x / 0.21 + fmod(abs(row), 2) * 0.5, uv.y / 0.075);
-    float2 edge = min(frac(cell), 1-frac(cell)) * float2(0.21, 0.075);
-    float mortar = 1 - min(smoothstep(0.005-aa.x, 0.005+aa.x, edge.x), smoothstep(0.005-aa.y, 0.005+aa.y, edge.y));
-    float variation = frac(sin(dot(floor(cell), float2(127.1,311.7)))*43758.5453);
-    float burnt = step(0.93, frac(variation*7.31));
-    float fade = 1-smoothstep(0.012, 0.05, max(aa.x,aa.y));
+    float2 at = float2(uv.x + fmod(abs(row), 2) * 0.105, uv.y);
+    float2 size = float2(0.21, 0.075), lo = at - aa*0.5, hi = at + aa*0.5;
+    float2 cover = saturate((floor(hi/size)*0.01 + min(frac(hi/size)*size, 0.01) - floor(lo/size)*0.01 - min(frac(lo/size)*size, 0.01)) / aa);
+    // Where the courses run together so do their staggered ends.
+    cover.x = lerp(cover.x, 0.01/0.21, smoothstep(0.03, 0.07, aa.y));
+    float mortar = 1 - (1-cover.x)*(1-cover.y);
+    float2 cell = floor(at/size);
+    float seen = 1-smoothstep(0.5, 1.3, max(aa.x/0.21, aa.y/0.075));
+    float variation = lerp(0.5, frac(sin(dot(cell, float2(127.1,311.7)))*43758.5453), seen);
+    float burnt = step(0.93, frac(variation*7.31))*seen;
+    float2 batch = uv*float2(0.8,1.7); float2 bi = floor(batch), bf = frac(batch); bf = bf*bf*(3-2*bf);
+    #define BH(p) frac(sin(dot(p,float2(41.3,289.1)))*43758.5453)
+    float lot = lerp(lerp(BH(bi),BH(bi+float2(1,0)),bf.x),lerp(BH(bi+float2(0,1)),BH(bi+float2(1,1)),bf.x),bf.y);
+    #undef BH
     float3 joint = lerp(colour, float3(0.50,0.48,0.44), 0.75);
-    float3 fired = colour*(0.84+variation*0.30)*(1-0.3*burnt);
-    colour = lerp(lerp(colour, joint, 0.16), lerp(fired, joint, mortar), fade);
+    float3 fired = colour*(0.84+variation*0.30)*(1-0.3*burnt)*(0.93+0.14*lot);
+    colour = lerp(fired, joint, mortar);
 } else if (kind == 2) {
-    shade = 1+0.07*cos(6.2831853*uv.y/0.18)*(1-smoothstep(0.04,0.18,aa.y));
+    // Lapped boards: a line of shadow under each butt edge, and the face leaning out towards it.
+    float p = 0.115, w = 0.009, lo = uv.y-aa.y*0.5, hi = uv.y+aa.y*0.5;
+    float under = saturate((floor(hi/p)*w+max(frac(hi/p)*p-(p-w),0)-floor(lo/p)*w-max(frac(lo/p)*p-(p-w),0))/aa.y);
+    float near = 1-smoothstep(0.4,1.1,aa.y/p);
+    float board = frac(sin(floor(uv.y/p)*91.7+floor(uv.x/3.66+0.37*floor(uv.y/p))*37.1)*43758.5453);
+    shade = (1-0.5*under)*(1+near*(0.05*(0.5-frac(uv.y/p))+0.05*(board-0.5)));
 } else if (kind == 4) {
-    shade = 1+0.07*cos(6.2831853*uv.y/0.16)*(1-smoothstep(0.04,0.16,aa.y));
+    // Three-tab shingles: courses with a shadowed butt, staggered tabs, each cut from its own batch of granules.
+    float2 size = float2(0.305,0.143); float row = floor(uv.y/size.y);
+    float2 at = float2(uv.x+frac(row*0.5)*size.x+0.03*frac(sin(row*17.3)*437.5), uv.y), lo = at-aa*0.5, hi = at+aa*0.5;
+    float2 w = float2(0.007,0.010);
+    float2 slot = saturate((floor(hi/size)*w+min(frac(hi/size)*size,w)-floor(lo/size)*w-min(frac(lo/size)*size,w))/aa);
+    slot.x = lerp(slot.x, w.x/size.x, smoothstep(0.06,0.13,aa.y));
+    float near = 1-smoothstep(0.4,1.2,max(aa.x/size.x,aa.y/size.y));
+    float tab = frac(sin(dot(floor(at/size),float2(127.1,311.7)))*43758.5453);
+    shade = (1-0.42*(1-(1-slot.x)*(1-slot.y)))*(1+near*0.26*(tab-0.5));
 } else if (kind == 5) {
     shade = 1+0.025*(cos(3.1415927*uv.x)+cos(3.1415927*uv.y))*(1-smoothstep(0.5,2,max(aa.x,aa.y)));
 }
@@ -541,7 +587,7 @@ if (kind == 1 || kind == 2 || kind == 3) {
 }
 return colour*shade;
 )"));
-	Custom(MP_Roughness, CMOT_Float1, FString::Printf(TEXT("int k=(int)round(ColourBFinish.y); return k==7 ? 0.18 : k==6 ? 0.4 : %.4f;"), Roughness));
+	Custom(MP_Roughness, CMOT_Float1, FString::Printf(TEXT("int k=(int)round(ColourBFinish.y); return k==7 ? 0.08 : k==6 ? 0.4 : %.4f;"), Roughness));
 	Custom(MP_Metallic, CMOT_Float1, TEXT("return round(ColourBFinish.y)==6 ? 0.65 : 0.0;"));
 	UMaterialEditingLibrary::RecompileMaterial(Material);
 	return Material;
