@@ -234,3 +234,19 @@ def test_a_two_way_through_road_gets_a_double_yellow_centre_line_and_a_one_way_n
     assert len(lines) == 2 and all(f["id"].startswith(f"osm-way-{through}-centre-") for f in lines)
     assert sorted(round(f["points"][0][1], 2) for f in lines) == [-0.15, 0.15]
     assert not any(str(way) in f["id"] for f in lines for way in (one_way, side))
+
+
+def test_white_edge_lines_run_inside_a_through_road_and_open_where_a_side_road_joins():
+    osm = Osm()
+    osm.way([(-80, 0), (0, 0), (80, 0)], highway="secondary")
+    shared = osm.elements[-1]["nodes"][1]
+    osm.way([(0, 0), (0, 60)], highway="residential")
+    osm.elements[-1]["nodes"][0] = shared
+    found, _ = roads.inventory(osm.json(), TILE, CRS)
+    edges = [f for f in found["features"] if "-edge-" in f["id"]]
+    assert edges and all(f["material"] == "paint_white" for f in edges)
+    width = roads.CLASSES["secondary"][0]
+    assert {round(abs(p[1]), 1) for f in edges for p in f["points"]} == {round(width / 2 - roads.EDGE_LINE_INSET_M, 1)}
+    covers_middle = [f for f in edges if min(p[0] for p in f["points"]) < 0 < max(p[0] for p in f["points"])]
+    # The far side runs on unbroken; the near side is two runs with the mouth of the side road between them.
+    assert len(edges) == 3 and len(covers_middle) == 1 and covers_middle[0]["points"][0][1] < 0

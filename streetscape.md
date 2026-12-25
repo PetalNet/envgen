@@ -267,3 +267,7 @@ Artwork reference: the official athletics logos, kept in local assets.
 `none` turns dressing off. Every feature carries `origin` (`evidence` when absent). The output keeps it on each
 evidence row, counts features per origin under `origins`, and tags rule and invented meshes with `origin`; Unreal
 tags their actors `EnvGenProcedural` and `EnvGenOrigin_rule` or `EnvGenOrigin_invented`, so they can be hidden together.
+
+Through roads from OpenStreetMap (trunk to tertiary, two-way) get a double yellow centre line and a solid white
+line 0.3 m inside each edge, open wherever another road joins. That a given road is painted is inferred from its
+class, not seen; the sizes are MUTCD priors.
