@@ -2318,7 +2318,9 @@ float stature=clamp(Growth.b*2*spread*clumpHeight,0.40,2.0);
 return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) ? TEXT("0.0") : TEXT("1.0")) + TEXT(R"(,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
 ;)");
 			UMaterialExpression* FinalOffset = Offset;
-			if (Variety.Name == FName(TEXT("near")) && (FallbackWeights || StreetscapeMask))
+			// Leaves blow onto a path; nothing that grows stands on one.
+			const bool bNearTuft = Variety.Name == FName(TEXT("near"));
+			if ((bNearTuft && FallbackWeights) || (StreetscapeMask && Variety.Name != FName(TEXT("litter"))))
 			{
 				UMaterialExpressionCustom* ClipRoot = Node<UMaterialExpressionCustom>(Material, 100, 1600);
 				ClipRoot->OutputType = CMOT_Float3;
@@ -2332,7 +2334,7 @@ return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) ? T
 					In.Input.Connect(0, Pair.Value);
 				}
 				FString Allowed = TEXT("true");
-				if (FallbackWeights)
+				if (FallbackWeights && bNearTuft)
 				{
 					FCustomInput& Weights = ClipRoot->Inputs.AddDefaulted_GetRef();
 					Weights.InputName = TEXT("Weights");
@@ -3123,7 +3125,24 @@ return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
 				StreetscapeAllowed = Sample(Material, StreetscapeMask, Quads, SAMPLERTYPE_LinearGrayscale, 1100);
 				auto* Allowed = Node<UMaterialExpressionMultiply>(Material, 200, 1000);
 				Allowed->A.Connect(0, GrassPlacement);
-				Allowed->B.Connect(1, StreetscapeAllowed);
+				// Tufts are planted a stride past the edge as well, and each is then kept or not by where its own root lies:
+				// thinned out by the coarse planting grid instead, a lawn would stop short of the slab beside it.
+				UMaterialExpressionTextureObject* Edges = Node<UMaterialExpressionTextureObject>(Material, 0, 1050);
+				Edges->Texture = StreetscapeMask;
+				Edges->SamplerType = SAMPLERTYPE_LinearGrayscale;
+				UMaterialExpressionCustom* Near = Node<UMaterialExpressionCustom>(Material, 100, 1050);
+				Near->OutputType = CMOT_Float1;
+				Near->Inputs.Empty();
+				FCustomInput& EdgesIn = Near->Inputs.AddDefaulted_GetRef();
+				EdgesIn.InputName = TEXT("Edges");
+				EdgesIn.Input.Connect(0, Edges);
+				FCustomInput& UvIn = Near->Inputs.AddDefaulted_GetRef();
+				UvIn.InputName = TEXT("Uv");
+				UvIn.Input = StreetscapeAllowed->Coordinates;
+				Near->Code = FString::Printf(TEXT("float wide,high; Edges.GetDimensions(wide,high); int2 at=int2(Uv*float2(wide,high)); int far=max(1,int(ceil(%.8f*wide)));"
+					" float open=0; for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) open=max(open,Edges.Load(int3(at+int2(x,y)*far,0)).r); return step(0.5,open);"),
+					60.0 / (Quads * Manifest.Tile.Scale.X));
+				Allowed->B.Connect(0, Near);
 				GrassPlacement = Allowed;
 			}
 			for (int32 Index = 0; Index < GrassTypes.Num(); ++Index)

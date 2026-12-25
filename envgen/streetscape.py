@@ -82,7 +82,7 @@ ORIGINS = ("evidence", "rule", "invented")
 BIN_M = 126.0
 MAX_EDGE_M = 2.0
 MAX_MESH_TRIANGLES = 20000
-GRASS_MASK_PIXELS = 2048
+GRASS_MASK_PIXELS = 4096
 FOOTING_SINK_M = 0.3
 BLEACHER_SINK_M = 0.6
 DECAL_OFFSET_M = 0.08
@@ -1586,15 +1586,16 @@ def build_inventory(
     blocked = (
         rasterize(
             [(polygon, 1) for polygon in exclusions],
-            out_shape=(pixels, pixels),
-            transform=from_origin(-half, half, tile.size_m / pixels, tile.size_m / pixels),
-            all_touched=True,
+            out_shape=(2 * pixels, 2 * pixels),
+            transform=from_origin(-half, half, tile.size_m / pixels / 2, tile.size_m / pixels / 2),
             dtype="uint8",
         )
         if exclusions
-        else np.zeros((pixels, pixels), dtype=np.uint8)
+        else np.zeros((2 * pixels, 2 * pixels), dtype=np.uint8)
     )
-    Image.fromarray((255 * (1 - blocked[::-1].T)).astype(np.uint8)).save(out / "streetscape_grass.png")
+    # The share of each pixel that is open, so that halfway between open and paved is where the slab's edge truly runs.
+    share = blocked.reshape(pixels, 2, pixels, 2).sum(axis=(1, 3), dtype=np.uint8) / 4
+    Image.fromarray(np.rint(255 * (1 - share[::-1].T)).astype(np.uint8)).save(out / "streetscape_grass.png")
     return {
         "file": "streetscape.json",
         "grass_mask": "streetscape_grass.png",

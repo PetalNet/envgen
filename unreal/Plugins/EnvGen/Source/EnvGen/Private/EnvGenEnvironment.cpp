@@ -252,7 +252,9 @@ void AEnvGenEnvironment::Apply()
 			// A camera in failing light is left under what a meter would ask for, more so the less light there is:
 			// dusk darkens by degrees from a lit street's worth of light down to moonlight, and night looks like night.
 			const double Dim = FMath::Clamp(FMath::Log2(400.0 / FMath::Max(GroundLux, 1e-4)) / FMath::Log2(400.0 / 0.3), 0.0, 1.0);
-			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Dim;
+			const double Ev = FMath::Log2(FMath::Max(GroundLux, 1e-4) / (LensAttenuation * UE_DOUBLE_PI)) + ExposureOffsetEv + NightUnderStops * Dim
+				// Under cloud the sky is most of the light and all of the glare: a photographer opens up for the ground.
+				- 0.6 * (1.0 - Direct) * (1.0 - Dim);
 			Post->Settings.bOverride_AutoExposureMinBrightness = true;
 			Post->Settings.bOverride_AutoExposureMaxBrightness = true;
 			// In shade the camera may open up to this far below the open-ground exposure, as the build allows.
