@@ -196,9 +196,9 @@ void EnvGenApplyWeather(const TArray<UPackage*>& Packages)
 			Under.OutputType = CMOT_Float1;
 			// Ground and the plants on it go dormant in winter; a grass blade holds no puddle.
 			const FString Name = Material->GetName();
-			const bool bBlade = Name.StartsWith(TEXT("M_GrassBlade"));
-			const bool bLiving = bBlade || Name == TEXT("M_Ground") || Name == TEXT("M_FarGround") || Name == TEXT("M_Surround")
-				|| Name == TEXT("M_Context") || Name == TEXT("M_Horizon");
+			const bool bBlade = Name.StartsWith(TEXT("M_GrassBlade")) || Name == TEXT("M_DryPlant");
+			const bool bLiving = Name.StartsWith(TEXT("M_GrassBlade")) || Name == TEXT("M_Ground") || Name == TEXT("M_FarGround") || Name == TEXT("M_Surround")
+				|| Name == TEXT("M_Context") || Name == TEXT("M_Horizon") || Name == TEXT("M_FarHills");
 			// Dormant: what is green turns to straw, in patches, a little of the green holding on. Wet: a porous
 			// surface darkens and its water film is smooth, and where the surface is level water stands in pools a
 			// metre or three across that spread as it gets wetter. Snow: lies on what faces up, thin snow in drifts

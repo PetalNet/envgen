@@ -78,6 +78,30 @@ def _open_ground(reach: float, step: float, trees: np.ndarray, footprints: np.nd
     return grid
 
 
+def _off_the_plants(grid: np.ndarray, manifest: dict, build: Path, clear_m: float = 1.0) -> np.ndarray:
+    """The places of a grid that stand in no desert plant or boulder: they are no trees of the inventory, and as solid."""
+    dryland = manifest.get("dryland", {})
+    if not len(grid) or not dryland.get("count") or not (build / dryland["file"]).is_file():
+        return grid
+    from scipy.spatial import cKDTree
+
+    table = np.fromfile(build / dryland["file"], "<f4").reshape(-1, len(dryland["columns"]))
+    kept = np.ones(len(grid), bool)
+    for mesh in dryland["meshes"]:
+        boulder = mesh["name"].startswith("boulder")
+        if not boulder and mesh.get("height_cm", 0) < 60:
+            continue
+        rows = table[mesh["first"]:mesh["first"] + mesh["count"]]
+        # The table is in the engine's axes: north, then east.
+        near = cKDTree(rows[:, [1, 0]] / 100).query_ball_point(grid, 12.0)
+        reach = rows[:, 6] * mesh.get("radius_cm", 100) / 100 + clear_m
+        for index in np.flatnonzero(kept):
+            around = np.asarray(near[index], int)
+            apart = np.hypot(rows[around, 1] / 100 - grid[index, 0], rows[around, 0] / 100 - grid[index, 1])
+            kept[index] = (apart > reach[around]).all()
+    return grid[kept] if kept.any() else grid
+
+
 SPAWN_REACH_M = 150.0
 SPAWN_LEVEL_M = 0.25
 
@@ -111,7 +135,7 @@ def spawn_point(manifest: dict, build: Path) -> dict | None:
     reach = min(SPAWN_REACH_M, manifest["tile"]["size_m"] / 2 - 30)
     # Open and level first; in a wood or on a hillside, the best there is: a gap between trunks, a gentle slope.
     for clear_m, level_m in ((15.0, SPAWN_LEVEL_M), (8.0, 0.6), (4.0, 1.5)):
-        grid = _open_ground(reach, 5.0, trees, footprints, clear_m)
+        grid = _off_the_plants(_open_ground(reach, 5.0, trees, footprints, clear_m), manifest, build)
         for east, north in sorted(grid.tolist(), key=lambda spot: math.hypot(*spot)):
             row, column = round((east - west) / quad), round((north - south) / quad)
             around = up[max(row - 6, 0):row + 7, max(column - 6, 0):column + 7]
@@ -119,7 +143,7 @@ def spawn_point(manifest: dict, build: Path) -> dict | None:
                 return {"north_m": round(north, 2), "east_m": round(east, 2), "up_m": round(float(up[row, column]), 2)}
     # Steep everywhere: the gentlest open spot, nearer the middle when two are alike.
     best = None
-    for east, north in _open_ground(reach, 5.0, trees, footprints, 4.0).tolist():
+    for east, north in _off_the_plants(_open_ground(reach, 5.0, trees, footprints, 4.0), manifest, build).tolist():
         row, column = round((east - west) / quad), round((north - south) / quad)
         around = up[max(row - 6, 0):row + 7, max(column - 6, 0):column + 7]
         if around.size and 0 <= row < up.shape[0] and 0 <= column < up.shape[1]:
@@ -175,7 +199,8 @@ def plan(manifest: dict, build: Path) -> list[dict]:
                                              distance, bearing, EYE_M, 6))
                     break
 
-    grid = _open_ground(reach, 40.0, trees, footprints)
+    step = 13.0 if manifest.get("dryland") else 40.0  # among bushes the open spots are small
+    grid = _off_the_plants(_open_ground(reach, step, trees, footprints), manifest, build)
     for index, spot in enumerate(_spread(grid, 3, rng)):
         views.append(_view(f"eye-open-{index + 1}", "eye", spot[0], spot[1], EYE_M, 20 + 120 * index, -2))
         views.append(_view(f"close-ground-{index + 1}", "close", spot[0], spot[1], CLOSE_M, 20 + 120 * index, -18))

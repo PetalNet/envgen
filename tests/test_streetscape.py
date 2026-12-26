@@ -948,3 +948,14 @@ def test_a_home_car_stands_on_a_drive_that_reaches_the_street_or_is_not_there():
     blocked = [*homes, *({**house(f"s{i}", 0, 11, 1), "rings": [[(-95, 10), (95, 10), (95, 12), (-95, 12)]],
                           "architecture": {"role": "shed"}} for i in range(1))]
     assert not [f for f in home_dressing(blocked, [road], tile, 3) if f["type"] in ("car", "surface")]
+
+
+def test_a_dirt_lot_gets_no_stalls():
+    from envgen.streetscape import paved_lots
+
+    tile = Tile(0, 0, 1, 512)
+    lots = [{"ring": [[-60, 10], [-20, 10], [-20, 50], [-60, 50]]}, {"ring": [[20, 10], [60, 10], [60, 50], [20, 50]]}]
+    paved = np.zeros((round(tile.size_m), round(tile.size_m)), np.float32)
+    paved[:, : paved.shape[1] // 2] = 1
+    assert paved_lots(lots, paved, tile) == lots[:1]
+    assert paved_lots(lots, None, tile) == []

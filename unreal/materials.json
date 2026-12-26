@@ -184,6 +184,58 @@
 					"bytes": 3389357
 				}
 			}
+		},
+		"stony": {
+			"asset": "rocky_trail_02",
+			"maps": {
+				"base_colour": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rocky_trail_02/rocky_trail_02_diff_4k.jpg",
+					"md5": "f8d32f3c4603fe63cadb7627aab41b5b",
+					"bytes": 13483924
+				},
+				"normal": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rocky_trail_02/rocky_trail_02_nor_gl_4k.jpg",
+					"md5": "a8cb428b71d8bba0e37695a76e1f758a",
+					"bytes": 21124568
+				},
+				"roughness": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rocky_trail_02/rocky_trail_02_rough_4k.jpg",
+					"md5": "4c5c23afbe89912f471acf8ea415af49",
+					"bytes": 8511926
+				},
+				"height": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rocky_trail_02/rocky_trail_02_disp_4k.jpg",
+					"md5": "16d474534e17da6213c5657051b4995e",
+					"bytes": 5049955
+				}
+			},
+			"size_cm": 200
+		},
+		"wash": {
+			"asset": "sandy_gravel_02",
+			"maps": {
+				"base_colour": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/sandy_gravel_02/sandy_gravel_02_diff_4k.jpg",
+					"md5": "97225f5b23fd11347c41629dc95d7065",
+					"bytes": 16812608
+				},
+				"normal": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/sandy_gravel_02/sandy_gravel_02_nor_gl_4k.jpg",
+					"md5": "faf22b41a940a59fd3c33ede134c0079",
+					"bytes": 21104384
+				},
+				"roughness": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/sandy_gravel_02/sandy_gravel_02_rough_4k.jpg",
+					"md5": "f4ad660d456905cd1c784d3263ba74da",
+					"bytes": 7684312
+				},
+				"height": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/sandy_gravel_02/sandy_gravel_02_disp_4k.jpg",
+					"md5": "e4adc0c59dbade483c5d1bf5ff7c69a3",
+					"bytes": 4798007
+				}
+			},
+			"size_cm": 253
 		}
 	},
 	"note": "size_cm is the ground each scan covers, from the asset's published dimensions, so one repeat is that long",
@@ -197,6 +249,153 @@
 			"conifer": [
 				"/ProceduralVegetationEditor/SampleAssets/StarterContent/ConiferTree_01/PVE_Conifer_01.PVE_Conifer_01"
 			]
+		}
+	},
+	"rocks": {
+		"namaqualand_boulder_03": {
+			"files": {
+				"base_colour.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_03/namaqualand_boulder_03_diff_2k.jpg",
+					"md5": "15932af831e44b675c18c3ef54398dc8",
+					"bytes": 3341422
+				},
+				"normal.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_03/namaqualand_boulder_03_nor_gl_2k.jpg",
+					"md5": "28de2b985022f5329bc5ff47b8648e20",
+					"bytes": 2919390
+				},
+				"packed.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_03/namaqualand_boulder_03_arm_2k.jpg",
+					"md5": "3c5421ec927e1f25d62c75ae69474402",
+					"bytes": 2441884
+				},
+				"scene.bin": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_boulder_03/namaqualand_boulder_03.bin",
+					"md5": "ded61ea310a66144546eac2a891b6dba",
+					"bytes": 1450268
+				},
+				"scene.gltf": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/namaqualand_boulder_03/namaqualand_boulder_03_2k.gltf",
+					"md5": "51e9fe01b1b5420b955488ba907497c8",
+					"bytes": 2823
+				}
+			}
+		},
+		"namaqualand_boulder_05": {
+			"files": {
+				"base_colour.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_05/namaqualand_boulder_05_diff_2k.jpg",
+					"md5": "741f6992b52e91007470d76eccf9465d",
+					"bytes": 3222354
+				},
+				"normal.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_05/namaqualand_boulder_05_nor_gl_2k.jpg",
+					"md5": "04a861f1481d0bc6f77d03d65d5ca79e",
+					"bytes": 4038861
+				},
+				"packed.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_05/namaqualand_boulder_05_arm_2k.jpg",
+					"md5": "32c6fa3dd92d2090968b1f6cd6cad05e",
+					"bytes": 2657942
+				},
+				"scene.bin": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_boulder_05/namaqualand_boulder_05.bin",
+					"md5": "64bca194605dee7e361d43beabb3d4b7",
+					"bytes": 2015628
+				},
+				"scene.gltf": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/namaqualand_boulder_05/namaqualand_boulder_05_2k.gltf",
+					"md5": "988e318ea252f5a4cb80ec1c98551b96",
+					"bytes": 2872
+				}
+			}
+		},
+		"namaqualand_boulder_06": {
+			"files": {
+				"base_colour.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_06/namaqualand_boulder_06_diff_2k.jpg",
+					"md5": "fb5a616f9ee20a2a3cd9b92198673058",
+					"bytes": 3735726
+				},
+				"normal.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_06/namaqualand_boulder_06_nor_gl_2k.jpg",
+					"md5": "a44dff0ded5430f4d19a94d850d3a4af",
+					"bytes": 4366385
+				},
+				"packed.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_boulder_06/namaqualand_boulder_06_arm_2k.jpg",
+					"md5": "25da5def4ce1325cb46c10ab824da32a",
+					"bytes": 2673250
+				},
+				"scene.bin": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_boulder_06/namaqualand_boulder_06.bin",
+					"md5": "1643b528fa072dc3bf5bc5ad6add1933",
+					"bytes": 2463356
+				},
+				"scene.gltf": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/namaqualand_boulder_06/namaqualand_boulder_06_2k.gltf",
+					"md5": "2e782a3c6f9e84d5204d85b034cab502",
+					"bytes": 2880
+				}
+			}
+		},
+		"namaqualand_stones_01": {
+			"files": {
+				"base_colour.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_stones_01/namaqualand_stones_01_diff_2k.jpg",
+					"md5": "4181823b709edec717ca04f2d4cf8aa4",
+					"bytes": 2667129
+				},
+				"normal.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_stones_01/namaqualand_stones_01_nor_gl_2k.jpg",
+					"md5": "298d94717b3a79324b04189746522c93",
+					"bytes": 3967288
+				},
+				"packed.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_stones_01/namaqualand_stones_01_arm_2k.jpg",
+					"md5": "d58f3cdf76abfe3f753282e566f66c1e",
+					"bytes": 2462431
+				},
+				"scene.bin": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_stones_01/namaqualand_stones_01.bin",
+					"md5": "65f3ea82d94ebf1113eae180aa85d68a",
+					"bytes": 1599304
+				},
+				"scene.gltf": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/namaqualand_stones_01/namaqualand_stones_01_2k.gltf",
+					"md5": "e2d986fe8c51a68e2823915249ac5bc8",
+					"bytes": 8681
+				}
+			}
+		},
+		"namaqualand_rocks_01": {
+			"files": {
+				"base_colour.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_rocks_01/namaqualand_rocks_01_diff_2k.jpg",
+					"md5": "bdad4d7beebcbdc6405ba34e99271eca",
+					"bytes": 2950488
+				},
+				"normal.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_rocks_01/namaqualand_rocks_01_nor_gl_2k.jpg",
+					"md5": "d657fd099752cdf753ed3019bacfa841",
+					"bytes": 4337716
+				},
+				"packed.jpg": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_rocks_01/namaqualand_rocks_01_arm_2k.jpg",
+					"md5": "605f0efc0fe12a829703cfb33d16f357",
+					"bytes": 2860975
+				},
+				"scene.bin": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_rocks_01/namaqualand_rocks_01.bin",
+					"md5": "26f7ff48dc3d03e0c3f98b0a3d2c1b72",
+					"bytes": 1952600
+				},
+				"scene.gltf": {
+					"url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/2k/namaqualand_rocks_01/namaqualand_rocks_01_2k.gltf",
+					"md5": "8541ae047bbb7fa80bd383bf7183bb72",
+					"bytes": 7463
+				}
+			}
 		}
 	}
 }

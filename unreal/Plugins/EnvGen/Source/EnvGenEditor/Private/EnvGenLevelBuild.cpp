@@ -1,4 +1,5 @@
 #include "EnvGenLevelBuild.h"
+#include "EnvGenDryland.h"
 #include "EnvGenPavingWear.h"
 #include "EnvGenPaths.h"
 #include "EnvGenWeather.h"
@@ -133,7 +134,7 @@ namespace
 	// How many trees, spread through the inventory, the build traces down onto to check their collision.
 	constexpr int32 TreeChecks = 25;
 	// The ground beyond the outermost surface: a flat plane this wide, this far under that surface's lowest point.
-	constexpr double HorizonSizeCm = 5.0e6;
+	constexpr double HorizonSizeCm = 9.0e6; // the engine does not draw a plane of 100 km or more
 	constexpr double HorizonSinkCm = 100;
 	// Where the build checks the surface and the layer weights: fractions of the tile along north and east, spread unevenly.
 	const double CheckPoints[][2] = {{0.5, 0.5}, {0.1, 0.2}, {0.9, 0.2}, {0.15, 0.85}, {0.8, 0.9}, {0.33, 0.61}, {0.72, 0.41}, {0.05, 0.5}, {0.5, 0.95}};
@@ -152,6 +153,8 @@ namespace
 	struct FLayer
 	{
 		FName Name;
+		// The scan in materials.json that this class wears; its own name unless the manifest names another.
+		FName Wears;
 		FString File;
 		TArray64<uint8> Weights;
 		ULandscapeLayerInfoObject* Info = nullptr;
@@ -279,6 +282,9 @@ namespace
 		FString RatioFile;
 		FString StreetscapeMaskFile;
 		// How deep rain can stand, by place.
+		// Where the beds of dry washes run, white in the bed; empty where the land is not dry.
+		FString WashesFile;
+		UTexture2D* Washes = nullptr;
 		FString BasinsFile;
 		double BasinsFullCm = 10;
 		UTexture2D* Basins = nullptr;
@@ -383,6 +389,8 @@ namespace
 			FLayer& Layer = Out.Layers.AddDefaulted_GetRef();
 			Layer.Name = FName(*Value->AsObject()->GetStringField(TEXT("name")));
 			Layer.File = Value->AsObject()->GetStringField(TEXT("file"));
+			FString Wears;
+			if (Value->AsObject()->TryGetStringField(TEXT("scan"), Wears)) Layer.Wears = FName(*Wears);
 			const TArray<TSharedPtr<FJsonValue>>* Mean = nullptr;
 			if (Value->AsObject()->TryGetArrayField(TEXT("mean_linear_rgb"), Mean) && Mean->Num() == 3)
 			{
@@ -404,6 +412,8 @@ namespace
 		Out.Directory = FPaths::GetPath(Path);
 		Out.Tile = ReadSurface(**Landscape, (*Macro)->GetStringField(TEXT("file")));
 		(*Landscape)->TryGetStringField(TEXT("basins"), Out.BasinsFile);
+		const TSharedPtr<FJsonObject>* Dry = nullptr;
+		if (Root->TryGetObjectField(TEXT("dryland"), Dry)) Out.WashesFile = (*Dry)->GetStringField(TEXT("washes"));
 		(*Landscape)->TryGetNumberField(TEXT("basins_full_cm"), Out.BasinsFullCm);
 		const TSharedPtr<FJsonObject>* Context = nullptr;
 		if (Root->TryGetObjectField(TEXT("context"), Context))
@@ -854,15 +864,16 @@ namespace
 		for (FLayer& Layer : Layers)
 		{
 			const TSharedPtr<FJsonObject>* Entry = nullptr;
-			if (!(*Classes)->TryGetObjectField(Layer.Name.ToString(), Entry))
+			const FString Worn = (Layer.Wears.IsNone() ? Layer.Name : Layer.Wears).ToString();
+			if (!(*Classes)->TryGetObjectField(Worn, Entry))
 			{
-				Error = FString::Printf(TEXT("materials.json has no scan for class '%s'"), *Layer.Name.ToString());
+				Error = FString::Printf(TEXT("materials.json has no scan for class '%s'"), *Worn);
 				return false;
 			}
 			FScan& Scan = Layer.Scan;
 			Scan.SizeCm = (*Entry)->GetNumberField(TEXT("size_cm"));
 			int32 W = 0, H = 0, W2 = 0, H2 = 0, W3 = 0, H3 = 0, W4 = 0, H4 = 0;
-			const FString Stem = Directory / Layer.Name.ToString() + TEXT("_");
+			const FString Stem = Directory / Worn + TEXT("_");
 			if (!DecodePng(Stem + TEXT("base_colour.jpg"), ERGBFormat::BGRA, 8, Scan.Colour, W, H, EImageFormat::JPEG) ||
 				!DecodePng(Stem + TEXT("normal.jpg"), ERGBFormat::BGRA, 8, Scan.Normal, W2, H2, EImageFormat::JPEG) ||
 				!DecodePng(Stem + TEXT("roughness.jpg"), ERGBFormat::Gray, 8, Scan.Rough, W3, H3, EImageFormat::JPEG) ||
@@ -3204,6 +3215,44 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 			Albedo->A.Connect(0, LayerBase);
 			Albedo->B.Connect(0, DetailAmount);
 			UMaterialExpression* SurfaceAlbedo = Albedo;
+			const FLayer* Wash = Layer.Name == SoilLayer && Manifest.Washes
+				? Manifest.Rubble.FindByPredicate([](const FLayer& Each) { return Each.Name == FName(TEXT("wash")); }) : nullptr;
+			UMaterialExpressionCustom* BedShare = nullptr;
+			const float WashRepeat = Wash ? float(Wash->Scan.SizeCm / QuadCm) : 1.f;
+			if (Wash)
+			{
+				// Floods leave the bed of a wash loose and pale: sand and small gravel, sorted, ending in a ragged edge.
+				BedShare = Node<UMaterialExpressionCustom>(Material, -300, Y - 700);
+				BedShare->OutputType = CMOT_Float1;
+				BedShare->Inputs.Empty();
+				FCustomInput& BedInput = BedShare->Inputs.AddDefaulted_GetRef();
+				BedInput.InputName = TEXT("Bed");
+				BedInput.Input.Connect(1, Sample(Material, Manifest.Washes, Quads, SAMPLERTYPE_LinearGrayscale, Y - 700));
+				FCustomInput& BedHere = BedShare->Inputs.AddDefaulted_GetRef();
+				BedHere.InputName = TEXT("Here");
+				BedHere.Input.Connect(0, GroundPosition);
+				BedShare->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(91.7,247.3)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float a; VN(Here.xy/120.0,a); float b; VN(Here.xy/27.0+9.0,b);
+#undef VN
+#undef H
+return smoothstep(0.38,0.62,Bed+(a*0.65+b*0.35-0.5)*0.7*smoothstep(0.02,0.3,Bed)*smoothstep(0.98,0.7,Bed));)");
+				UMaterialExpressionCustom* Sandy = Node<UMaterialExpressionCustom>(Material, -100, Y - 700);
+				Sandy->OutputType = CMOT_Float3;
+				Sandy->Inputs.Empty();
+				UMaterialExpressionConstant3Vector* SandMean = Node<UMaterialExpressionConstant3Vector>(Material, -300, Y - 750);
+				SandMean->Constant = Wash->Scan.MeanColour;
+				for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Ground"), Albedo), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Base"), LayerBase),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Bed"), BedShare), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Mean"), SandMean),
+					TPair<const TCHAR*, UMaterialExpression*>(TEXT("Sand"), BombColour(Material, Wash->Colour, WashRepeat, GroundPosition, GroundEye, Y - 800))})
+				{
+					FCustomInput& Input = Sandy->Inputs.AddDefaulted_GetRef();
+					Input.InputName = Pair.Key;
+					Input.Input.Connect(0, Pair.Value);
+				}
+				Sandy->Code = TEXT("float luma=dot(Base,float3(0.2126,0.7152,0.0722)); float3 sand=lerp(Base,luma*float3(1.10,1.0,0.84),0.35)*1.24*clamp(1+(Sand/Mean-1)*1.2,0.3,2.0); return lerp(Ground,sand,Bed);");
+				SurfaceAlbedo = Sandy;
+			}
 			UMaterialExpression* BrokenShare = nullptr;
 			const float RubbleRepeat = float(Manifest.Rubble[0].Scan.SizeCm / QuadCm);
 			const FLayer& Leaves = *Manifest.Rubble.FindByPredicate([](const FLayer& Each) { return Each.Name == FName(TEXT("leaves")); });
@@ -3337,6 +3386,14 @@ return lerp(lerp(lerp(Lawn,dull,shaded),leaf,wood),lerp(earth,lawnLuma*float3(0.
 }
 return normalize(lerp(Lawn,float3(Leaf.xy*lerp(1.3,0.5,turn)+lean,Leaf.z),leafy));)");
 				NormalNear = Curled;
+			}
+			if (BedShare)
+			{
+				UMaterialExpressionLinearInterpolate* Smoothed = Node<UMaterialExpressionLinearInterpolate>(Material, 0, Y + 575);
+				Smoothed->A.Connect(0, NormalNear);
+				Smoothed->B.Connect(0, Sample(Material, Wash->Normal, WashRepeat, SAMPLERTYPE_Normal, Y + 625));
+				Smoothed->Alpha.Connect(0, BedShare);
+				NormalNear = Smoothed;
 			}
 			if (BrokenShare)
 			{
@@ -3653,7 +3710,8 @@ float patch=a*0.55+b*0.45;
 			{
 				UMaterialExpressionTextureSample* Out = Sample(Material, From.Relief, float(From.Scan.SizeCm / QuadCm), SAMPLERTYPE_LinearGrayscale, Y);
 				Out->MipValueMode = TMVM_MipLevel;
-				Out->ConstMipValue = 1;
+				// Finer than a few millimetres it is the scan's own noise: raised, it would stand up from a pebble as fur.
+				Out->ConstMipValue = Manifest.Washes ? 3 : 1;
 				return Out;
 			};
 			ShapeInput(TEXT("Here"), GroundPosition);
@@ -3662,6 +3720,13 @@ float patch=a*0.55+b*0.45;
 			ShapeInput(TEXT("PavedHeight"), Paved ? Height(*Paved, 1350) : Fixed(0.5f), Paved ? 1 : 0);
 			ShapeInput(TEXT("SoilHeight"), Soil ? Height(*Soil, 1400) : Fixed(0.5f), Soil ? 1 : 0);
 			ShapeInput(TEXT("StoneHeight"), Height(Manifest.Rubble[0], 1450), 1);
+			if (Manifest.Washes)
+			{
+				UMaterialExpressionTextureSample* Bed = Sample(Material, Manifest.Washes, Quads, SAMPLERTYPE_LinearGrayscale, 1530);
+				Bed->MipValueMode = TMVM_MipLevel;
+				Bed->ConstMipValue = 0;
+				ShapeInput(TEXT("Bed"), Bed, 1);
+			}
 			if (Growth)
 			{
 				const FLayer& Leaves = *Manifest.Rubble.FindByPredicate([](const FLayer& Each) { return Each.Name == FName(TEXT("leaves")); });
@@ -3697,11 +3762,11 @@ else [branch] if (PavedShare>0.45) {
  float broken=wear.Broken(p,PavedShare);
  rise=-100.0*wear.Dent(p,PavedShare,0.0015)+lerp((PavedHeight-0.5)*0.5,(StoneHeight-0.35)*3.2,broken);
 }
-else if (SoilShare>0.02) rise=((SoilHeight-0.5)*2.6+wear.Lumps(p))*smoothstep(0.35,0.7,SoilShare);
+else if (SoilShare>0.02) rise=((SoilHeight-0.5)*%s+wear.Lumps(p))*smoothstep(0.35,0.7,SoilShare);
 float basin=%s, earth=%s<0.5?0.0:(PavedShare>0.45?wear.Broken(p,PavedShare)*0.5:smoothstep(0.35,0.7,SoilShare)), dried=earth>0.6?wear.Dried(p,basin)*(1.0-saturate(Wet*2.5)):0.0;
 rise-=dried*0.9;
 [branch] if (earth>0.05) rise+=earth*wear.Pressed(Tracks,TracksSampler,Here.xy-float2(TracksX,TracksY));
-)"), StreetscapeMask ? TEXT("Clear") : TEXT("1"), Manifest.Basins ? *FString::Printf(TEXT("Basin*%.4f"), Manifest.BasinsFullCm) : TEXT("0.0"), StreetscapeMask ? TEXT("Clear") : TEXT("1"));
+)"), StreetscapeMask ? TEXT("Clear") : TEXT("1"), Manifest.Washes ? TEXT("lerp(2.6,0.7,smoothstep(0.3,0.7,Bed))") : TEXT("2.6"), Manifest.Basins ? *FString::Printf(TEXT("Basin*%.4f"), Manifest.BasinsFullCm) : TEXT("0.0"), StreetscapeMask ? TEXT("Clear") : TEXT("1"));
 			if (Growth)
 			{
 				// Leaves lie a few deep on a wood's floor: curled edges stand up, and there are gaps between them.
@@ -3735,7 +3800,6 @@ rise-=dried*0.9;
 			Material->DisplacementFadeRange.EndSizePixels = 2.f;
 			Material->SetUsageByFlag(MATUSAGE_Nanite, true);
 		}
-		if (GrassSharp)
 		{
 			UMaterialExpressionCustom* UnevenNormal = Node<UMaterialExpressionCustom>(Material, 500, 1000);
 			UnevenNormal->OutputType = CMOT_Float3;
@@ -3749,13 +3813,20 @@ rise-=dried*0.9;
 			NormalInput(TEXT("Here"), GroundPosition);
 			NormalInput(TEXT("Eye"), GroundEye);
 			NormalInput(TEXT("ScanNormal"), Normal);
-			NormalInput(TEXT("Grass"), GrassSharp);
-			UMaterialExpressionLandscapeLayerSample* PavedAt = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, 1050);
-			PavedAt->ParameterName = PavedLayer;
-			NormalInput(TEXT("Paved"), PavedAt);
-			UMaterialExpressionLandscapeLayerSample* SoilAt = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, 1075);
-			SoilAt->ParameterName = SoilLayer;
-			NormalInput(TEXT("Soil"), SoilAt);
+			// A desert has no lawn and a wood no paving: a class the place lacks has no share anywhere.
+			const auto ShareOf = [&](FName Name, int32 Y) -> UMaterialExpression*
+			{
+				if (!Manifest.Layers.ContainsByPredicate([&](const FLayer& Layer) { return Layer.Name == Name; }))
+				{
+					return Node<UMaterialExpressionConstant>(Material, 300, Y);
+				}
+				UMaterialExpressionLandscapeLayerSample* Out = Node<UMaterialExpressionLandscapeLayerSample>(Material, 300, Y);
+				Out->ParameterName = Name;
+				return Out;
+			};
+			NormalInput(TEXT("Grass"), GrassSharp ? GrassSharp : Node<UMaterialExpressionConstant>(Material, 300, 1025));
+			NormalInput(TEXT("Paved"), ShareOf(PavedLayer, 1050));
+			NormalInput(TEXT("Soil"), ShareOf(SoilLayer, 1075));
 			NormalInput(TEXT("Tracks"), TracksMap);
 			NormalInput(TEXT("TracksX"), LiveCondition(Material, TEXT("TracksX"), 300, 1700));
 			NormalInput(TEXT("TracksY"), LiveCondition(Material, TEXT("TracksY"), 300, 1750));
@@ -3772,6 +3843,9 @@ float close=1-smoothstep(600,1800,distance(Here,Eye));
 return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNormal.z));
 )");
 			UMaterialEditingLibrary::ConnectMaterialProperty(UnevenNormal, TEXT(""), MP_Normal);
+		}
+		if (GrassWeight)
+		{
 			UMaterialExpressionCustom* Relief = Node<UMaterialExpressionCustom>(Material, 500, 1100);
 			Relief->OutputType = CMOT_Float3;
 			Relief->Inputs.Empty();
@@ -3887,7 +3961,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNorm
 	 * the sky's empty lower half shows as a blue band past the surface's edge from any height. It only closes the band
 	 * without distance fog, which would turn everything past a couple of kilometres, the plane included, dark.
 	 */
-	void AddHorizon(UWorld* World, const FSurface& Outer, const TArray64<uint8>& HeightBytes, const TArray64<uint8>& ColourBytes, float AlbedoScale, TArray<UPackage*>& Packages)
+	void AddHorizon(UWorld* World, const FSurface& Outer, const TArray64<uint8>& HeightBytes, const TArray64<uint8>& ColourBytes, float AlbedoScale, TArray<UPackage*>& Packages, double BelowCm)
 	{
 		const uint16* Heights = reinterpret_cast<const uint16*>(HeightBytes.GetData());
 		uint16 Lowest = MAX_uint16;
@@ -3910,7 +3984,7 @@ return normalize(float3(ScanNormal.xy*lerp(1,1.8,close)-rise*Grass+tilt,ScanNorm
 		UMaterialEditingLibrary::ConnectMaterialProperty(Roughness, TEXT(""), MP_Roughness);
 		UMaterialEditingLibrary::RecompileMaterial(Material);
 
-		const double Z = Outer.LocationCm.Z + (double(Lowest) - 32768.0) * Outer.Scale.Z / 128.0 - HorizonSinkCm;
+		const double Z = FMath::Min(Outer.LocationCm.Z + (double(Lowest) - 32768.0) * Outer.Scale.Z / 128.0, BelowCm) - HorizonSinkCm;
 		AStaticMeshActor* Horizon = World->SpawnActor<AStaticMeshActor>(FVector(0, 0, Z), FRotator::ZeroRotator);
 		Horizon->SetActorLabel(TEXT("EnvGenHorizon"));
 		UStaticMeshComponent* Mesh = Horizon->GetStaticMeshComponent();
@@ -4508,6 +4582,7 @@ struct FEnvGenLevelBuild::FState
 	UWorld* World = nullptr;
 	ALandscape* Landscape = nullptr;
 	ALandscape* Surround = nullptr;
+	FEnvGenDrylandCount Dryland;
 	FEnvGenContextState ContextGeometry;
 	TArray<FTree> Trees;
 	AActor* TreeActor = nullptr;
@@ -4541,6 +4616,7 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 	}
 
 	for (const TCHAR* Name : {TEXT("rubble"), TEXT("cement"), TEXT("stones"), TEXT("leaves")}) Manifest.Rubble.AddDefaulted_GetRef().Name = Name;
+	if (!Manifest.WashesFile.IsEmpty()) Manifest.Rubble.AddDefaulted_GetRef().Name = TEXT("wash");
 	// A road through a wood is paved though none of the ground is: its mesh still wants the asphalt scan.
 	if (!Manifest.Layers.ContainsByPredicate([](const FLayer& Layer) { return Layer.Name == PavedLayer; }))
 	{
@@ -4677,6 +4753,20 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		Manifest.Basins->AddressX = Manifest.Basins->AddressY = TA_Clamp;
 		Manifest.Basins->PostEditChange();
 		EnvGenBasinFrame = FVector4d(Manifest.Tile.LocationCm.X, Manifest.Tile.LocationCm.Y, Width * Manifest.Tile.Scale.X, Manifest.BasinsFullCm);
+	}
+	if (!Manifest.WashesFile.IsEmpty())
+	{
+		TArray64<uint8> Bytes;
+		int32 Width = 0, Height = 0;
+		if (!DecodePng(Manifest.Directory / Manifest.WashesFile, ERGBFormat::Gray, 8, Bytes, Width, Height))
+		{
+			UE_LOG(LogEnvGen, Error, TEXT("cannot decode %s"), *Manifest.WashesFile);
+			return false;
+		}
+		Manifest.Washes = MakeTexture(TEXT("T_Washes"), Width, Height, TSF_G8, Bytes.GetData(), false, State->Packages, TC_Grayscale);
+		Manifest.Washes->NeverStream = true;
+		Manifest.Washes->AddressX = Manifest.Washes->AddressY = TA_Clamp;
+		Manifest.Washes->PostEditChange();
 	}
 	UTexture2D* StreetscapeMask = nullptr;
 	if (!Manifest.StreetscapeMaskFile.IsEmpty())
@@ -4954,13 +5044,28 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		UE_LOG(LogEnvGen, Error, TEXT("context geometry: %s"), *Error);
 		return false;
 	}
+	double FarLowestCm = UE_BIG_NUMBER;
+	if (!EnvGenTileOnly() && !EnvGenAddFarHills(State->World, ManifestPath, State->Packages, FarLowestCm, Error))
+	{
+		UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
+		return false;
+	}
 	if (Manifest.Surround)
 	{
-		AddHorizon(State->World, *Manifest.Surround, SurroundHeightBytes, SurroundColourBytes, Manifest.AlbedoScale, State->Packages);
+		AddHorizon(State->World, *Manifest.Surround, SurroundHeightBytes, SurroundColourBytes, Manifest.AlbedoScale, State->Packages, FarLowestCm);
 	}
 	else
 	{
-		AddHorizon(State->World, Manifest.Tile, State->HeightBytes, MacroBytes, Manifest.AlbedoScale, State->Packages);
+		AddHorizon(State->World, Manifest.Tile, State->HeightBytes, MacroBytes, Manifest.AlbedoScale, State->Packages, FarLowestCm);
+	}
+	if (!Manifest.WashesFile.IsEmpty())
+	{
+		const FLayer* Soil = Manifest.Layers.FindByPredicate([](const FLayer& Layer) { return Layer.Name == SoilLayer; });
+		if (!EnvGenAddDryland(State->World, ManifestPath, MaterialsDirectory, Soil ? Soil->MeanColour : FLinearColor(0.22f, 0.16f, 0.11f), State->Packages, State->Dryland, Error))
+		{
+			UE_LOG(LogEnvGen, Error, TEXT("%s"), *Error);
+			return false;
+		}
 	}
 	if (!State->Trees.IsEmpty())
 	{
@@ -4983,7 +5088,8 @@ bool FEnvGenLevelBuild::Start(const FString& ManifestPath, const FString& MapPat
 		Young->SetActorLabel(TEXT("EnvGenUnderstory"));
 		UE_LOG(LogEnvGen, Display, TEXT("understory: %d plants"), Placed);
 	}
-	if (!State->ContextGeometry.Trees.IsEmpty())
+	// Dry land has put its own trees in the surround.
+	if (Manifest.WashesFile.IsEmpty() && !State->ContextGeometry.Trees.IsEmpty())
 	{
 		if (TreeMeshes.IsEmpty() && !LoadTreeMeshes(MaterialsDirectory, TreeMeshes, Error))
 		{
@@ -5116,6 +5222,8 @@ bool FEnvGenLevelBuild::Finish(float DeltaSeconds, bool& bSucceeded)
 	Receipt->SetBoolField(TEXT("weights_ok"), bWeightsOk);
 	Receipt->SetNumberField(TEXT("material_compile_errors"), State->MaterialErrors);
 	Receipt->SetBoolField(TEXT("materials_ok"), bMaterialsOk);
+	Receipt->SetNumberField(TEXT("dryland_meshes"), State->Dryland.Meshes);
+	Receipt->SetNumberField(TEXT("dryland_instances"), State->Dryland.Instances);
 	Receipt->SetNumberField(TEXT("trees_in_inventory"), State->Trees.Num());
 	Receipt->SetNumberField(TEXT("trees_placed"), State->TreesPlaced);
 	Receipt->SetNumberField(TEXT("trees_traced"), TreesChecked);

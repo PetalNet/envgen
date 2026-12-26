@@ -20,6 +20,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 from rasterio.windows import Window, from_bounds
 
+from . import horizon
 from .site import CONTEXT_QUADS, Site, Source
 
 # ImageServers cap the size of one export; this is under the common limits.
@@ -195,6 +196,9 @@ def _windows(site: Site) -> list[tuple[str, Source, tuple[float, float, float, f
         ]
         if site.canopy_height:
             wanted.append(("context_canopy_height", site.canopy_height, window, None))
+        if site.elevation.kind == "arcgis_imageserver":
+            # A service has the whole country; a team's own file ends where they surveyed.
+            wanted += [(name, site.elevation, reach, step) for name, reach, step in horizon.windows(tile.centre)]
     return wanted
 
 
