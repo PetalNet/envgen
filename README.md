@@ -11,9 +11,9 @@ height, satellite reflectance and building outlines for that point, builds the t
 buildings from them, has the Unreal editor build the level, and writes the result to a library of environments.
 Where the data is silent it infers something plausible: the aim is a place that looks real, not a survey.
 
-Evidence seeds the shape of the ground, the colour that varies over tens of metres, and what the photo shows
-between neighbouring half-metre cells. The engine generates everything finer, the same way everywhere, so quality
-does not change where one data source ends.
+Evidence decides the shape of the ground, where grass, paving, bare earth and woods lie, and what colour each one is
+on average. **No aerial picture is ever drawn, near or far.** Everything you see is generated or a scanned material, the
+same way everywhere, so quality does not change where one data source ends.
 
 ## Commands
 
@@ -38,9 +38,9 @@ from the middle outwards: a 4 km map is 16 tiles, a 10 km one is 100. Each tile 
 `Content/EnvGen/Tiles/<id>`; the map you open holds the sky, the records, one far stand-in per tile and an
 `EnvGenTiles` actor that loads the full tile around every viewer and lets it go again behind them. Viewers are the
 players' cameras, plus any actor passed to `AddViewer` (a vehicle, a robot, a camera nobody is looking through).
-A tile's far stand-in is its own aerial photograph, vehicles removed, on a coarse copy of its terrain with the tree
-canopy raised; it carries collision and hides while the tile is loaded. Beyond the map's edge, out to 4 km, one
-coarse mesh of public elevation and imagery carries the land on to the horizon, so a map never ends at a cliff.
+A tile's far stand-in is a coarse copy of its terrain with the tree canopy raised, in the same made ground colours as
+the tile itself; it carries collision and hides while the tile is loaded. Beyond the map's edge, out to 4 km, one
+coarse mesh of public elevation, coloured as clean areas of field, wood and paving, carries the land on to the horizon, so a map never ends at a cliff.
 A tile takes about six minutes, and a run that stops resumes at the next tile. A tile whose sources fail is tried
 again twice, then left as far ground and named at the end; running the command again tries it once more.
 
@@ -353,6 +353,19 @@ the open: the wood's edge is still mostly sward, and where cover reaches 95 % it
 the floor, more under gaps in the canopy. A single crown over a lawn does not qualify. All the numbers are priors in
 `turf.GROWTH_SETTINGS`.
 
+The floor is built in layers, each only where the woods mask (the growth map's alpha) is set:
+
+- **Packed leaves** are a scanned material. Single leaves are too small to see past a few metres and average to one
+  flat tone, so the same scan is laid again at 3.7 and 13 times the size, for its lightness only, and takes over with
+  distance. The ground's normal also leans by a few centimetres every stride.
+- **Loose leaves** (`fallen`) are meshes, plain or lobed, each with its own age, veins and blotches. Their colour is a
+  dead leaf's, never the lawn's.
+- **Grass** stands in separate tufts with leaves between them, not as a sward.
+- **Ferns, seedlings, herbs and fallen branches** grow or lie in their own patches, and young trees and shrubs stand
+  under the canopy (`trees.understory`).
+
+Sizes, densities and colours are priors.
+
 ### Trees
 
 With a cover stage the build writes `trees.json`: one row per tree with its position in metres east and north of
@@ -458,22 +471,23 @@ Limits:
 height), with a pinned URL and MD5 for every file and the ground one repeat covers. `unreal/fetch-materials.ps1`
 downloads them once and checks the hashes; about 10 MB. Nothing is stored in git.
 
-The Landscape material height-blends the classes. Evidence sets the colour that varies over tens of metres (the
-macro colour map times the albedo scale), and the scan adds structure: its colour divided by its own mean, so it
-never shifts the colour. Within 15 m, colour, normal and roughness use the same physical scan coordinates.
+The Landscape material height-blends the classes. The colour it draws is made, not photographed (`drawn.py`): grass
+keeps its measured mean colour, a measured trend over 45 m and unevenness made from noise, written as
+`ground_tone.png`; the other classes keep their mean. The scan adds structure: its colour divided by its own mean, so
+it never shifts the colour. Within 15 m, colour, normal and roughness use the same physical scan coordinates.
 Between 15 and 30 m, grass gradually mixes two scales and turns; dirt and paving colour transition to three
 overlapping, independently offset samples. This avoids mixing unrelated colour features against one normal
-map up close while breaking distant repeats. Scan colour fades from full strength within 15 m
-to 20% beyond 100 m, allowing the photo's broad pattern to dominate at distance.
+map up close while breaking distant repeats.
 
-The fine photographic ratio and recycled grain use a 15% share within 20 m and full share beyond 100 m.
-Without registered survey colour the ground also blends from its class mean to its aerial tint over that
-distance. Native masks and growth remain in place; material scans supply the close surface structure.
-The distance and share are visual priors.
+The camera uses local exposure, so a sun patch and the shade beside it both keep their detail, and it opens up under
+a closed canopy.
+
+The build also measures the finer layers below from the imagery. They feed the class masks, the growth map and the
+checks. **The ground material does not draw them.**
 
 The ground colour also carries the detail ratio (`detail_ratio.png`): each 0.5 m pixel of the photo divided by the
 12 m low-pass of its own class's sunlit ground, in linear light, stored as a power of two (8 bits, 127 steps per
-power, range one stop either way). It brings back what the macro colour leaves out (mowing rows, tracks, lot
+power, range one stop either way). It records what the macro colour leaves out (mowing rows, tracks, lot
 markings, patches of straw) without moving the albedo, which stays the fitted one. It is 1 where cover or shadow
 hides the ground, because the engine draws those, so a roof, which the cover stage counts, stays flat until buildings are
 modelled. A hidden cell is exactly 1, however thin what hides it; the fade is on the open side of the edge.
@@ -500,6 +514,10 @@ by 0.15 of the scan's relief, centred on 0.5 as if each scan's relief averaged o
 air.
 
 ### Grain and survey detail
+
+The masks here place the materials. The colour, grain and detail layers are measured and stored but not drawn, since a
+picture laid on the ground reads as a picture; what is said below about how the material uses them describes the inputs
+it still accepts, which the level build leaves empty.
 
 The tile's photo is half a metre a pixel, so a field from the air has rows and patches and no blade-scale texture. A
 survey orthophoto (`sources.survey.orthophoto`, about 2.3 cm stored sampling on the real tile) has it.
