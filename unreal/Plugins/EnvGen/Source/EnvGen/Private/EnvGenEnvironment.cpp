@@ -52,7 +52,7 @@ namespace
 	constexpr double NightUnderStops = 3.5;
 	constexpr double ShadeStops = 0.7;
 	// Under a closed canopy there is a twentieth of the light or less. A camera there opens up to this many stops.
-	constexpr double DeepShadeStops = 2.0;
+	constexpr double DeepShadeStops = 2.3;
 
 	double AirMass(double ElevationDeg)
 	{

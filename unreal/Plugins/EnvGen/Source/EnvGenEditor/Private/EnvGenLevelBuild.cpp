@@ -1904,7 +1904,7 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 					const FVector3f Next = Path.Last() + Way(Facing, Lift + Random.FRandRange(-0.05f, 0.05f)) * (Length / Joints);
 					Path.Add(FVector3f(Next.X, Next.Y, FMath::Max(Next.Z, Thick * 0.2f)));
 				}
-				Stem(Path, Thick, Thick * 0.3f, 7, FLinearColor(2.7f, 1.75f, 2.9f) * Random.FRandRange(0.75f, 1.15f), 0.8f, 0.8f);
+				Stem(Path, Thick, Thick * 0.3f, 7, FLinearColor(1, 1, 1) * Random.FRandRange(0.7f, 1.2f), 0.8f, 0.8f);
 				return Path;
 			};
 			const float Length = Random.FRandRange(95.f, 130.f), Thick = Variety.WidthMaxCm, Facing = Random.FRand() * 2 * PI;
@@ -2300,6 +2300,13 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 		}
 		UMaterialExpression* LawnBlend = LawnFarBlend(Material, Place, ColourEye, CanopyUp, Manifest.Turf);
 		UMaterialExpression* FieldAlbedo = LawnSurface(Material, Albedo, Albedo, Lawn, ColourCoords, LawnBlend, Manifest, true, true);
+		if (Variety.Name == FName(TEXT("branch")))
+		{
+			// Dead wood is the colour of bark wherever it falls, not of the grass about it.
+			UMaterialExpressionConstant3Vector* Wood = Node<UMaterialExpressionConstant3Vector>(Material, -350, -250);
+			Wood->Constant = FLinearColor(0.125f, 0.105f, 0.086f);
+			FieldAlbedo = Wood;
+		}
 
 		// The mesh's vertex colour is how far up the blade the point is: 0 at the root, 1 at the tip.
 		UMaterialExpressionVertexColor* Along = Node<UMaterialExpressionVertexColor>(Material, -800, 400);
@@ -3213,7 +3220,12 @@ leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp
 float shaded=smoothstep(0.3,0.8,Woods)*(1-wood);
 float lawnLuma=dot(Lawn,float3(0.3,0.6,0.1));
 float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.2);
-return lerp(lerp(Lawn,dull,shaded),leaf,wood);)");
+// No tuft roots until the growth map is whole again, a stride out from a bare spot: earth shows as far as that,
+// and thins into the sward along a line as ragged as the grass.
+float thin=1-Growth.r;
+float trodden=smoothstep(0.03,0.30,thin+edge*0.55*saturate(thin*12))*smoothstep(0.55,0.75,Growth.g/max(thin,0.02))*(1-Woods);
+float3 earth=lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5);
+return lerp(lerp(lerp(Lawn,dull,shaded),leaf,wood),lerp(earth,lawnLuma*float3(0.95,1.0,0.55),0.2*n),trodden);)");
 					SurfaceAlbedo = Litter;
 				}
 			}
