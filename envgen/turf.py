@@ -386,6 +386,13 @@ def describe() -> dict:
                 "density_per_100m2": 34.0, "scale": [0.6, 1.25], "start_cull_cm": 2800,
                 "end_cull_cm": 6500, "appear_cm": [0, 0], "casts_shadow": True,
             },
+            {
+                "name": "fallen", "blades": 14, "radius_cm": 24.0, "height_cm": [0.4, 2.6],
+                "height_source": "prior: last year's leaves, curled and lying loose over the packed ones",
+                "blade_width_cm": [3.5, 7.5], "leaf_area_index": 0.05,
+                "density_per_100m2": 900.0, "scale": [0.8, 1.2], "start_cull_cm": 1200,
+                "end_cull_cm": 3400, "appear_cm": [0, 0], "casts_shadow": False,
+            },
         ],
         "root_shade": ROOT_SHADE,
         "tip_shade": TIP_SHADE,
