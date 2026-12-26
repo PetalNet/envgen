@@ -396,7 +396,8 @@ def stones(ground: Ground, tile_m: float, seed: int, surface, slopes) -> dict[st
         else:
             scale, yaw = np.clip(rng.lognormal(-0.75, 0.45, len(rows)), 0.18, 1.3), rng.uniform(0, 360, len(rows))
             pitch, roll = rng.normal(0, 9, len(rows)), rng.normal(0, 9, len(rows))
-            sink = 22 * scale
+            # A boulder is bedded to near its broadest, and on a slope its downhill side is bedded too.
+            sink = (30 + 55 * np.hypot(to_north, to_east)) * scale
         table = np.column_stack([north * 100, east * 100, surface(east, north) * 100 - sink, yaw, pitch, roll, scale, scale])
         for index in range(number):
             out[f"{name}_{index}"] = table[number_of == index]
