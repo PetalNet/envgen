@@ -114,9 +114,9 @@ bool AddEnvGenAtmosphere(UWorld* World, const FEnvGenLighting& Lighting, TArray<
 	// One exposure cannot hold a sun patch and the shade beside it, where an eye holds both. Local exposure draws the two
 	// together and leaves the detail in each alone. Epic asks for it wherever Lumen lights the scene.
 	Settings.bOverride_LocalExposureHighlightContrastScale = true;
-	Settings.LocalExposureHighlightContrastScale = 0.65f;
+	Settings.LocalExposureHighlightContrastScale = 0.55f;
 	Settings.bOverride_LocalExposureShadowContrastScale = true;
-	Settings.LocalExposureShadowContrastScale = 0.75f;
+	Settings.LocalExposureShadowContrastScale = 0.65f;
 	Settings.bOverride_AutoExposureBias = true;
 	Settings.AutoExposureBias = 1.0f;
 	Settings.bOverride_DynamicGlobalIlluminationMethod = true;

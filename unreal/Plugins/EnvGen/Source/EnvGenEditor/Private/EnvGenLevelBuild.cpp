@@ -1747,7 +1747,8 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 	/** What grows or lies on a wood's floor besides leaves. Detailed enough to need Nanite, and placed only in shade. */
 	bool OnWoodFloor(FName Variety)
 	{
-		return Variety == FName(TEXT("fern")) || Variety == FName(TEXT("seedling")) || Variety == FName(TEXT("herb")) || Variety == FName(TEXT("branch"));
+		return Variety == FName(TEXT("fern")) || Variety == FName(TEXT("seedling")) || Variety == FName(TEXT("herb")) || Variety == FName(TEXT("branch"))
+			|| Variety == FName(TEXT("fallen"));
 	}
 
 	/** Everything that is not blades of grass: it keeps its own shape and takes no wear. */
@@ -1776,10 +1777,13 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 			const float Length = bTwig ? Width * Random.FRandRange(2.5f, 5.f) : Width * Random.FRandRange(1.2f, 1.7f);
 			const float Half = bTwig ? 0.22f : Width / 2, Curl = bTwig ? 0.1f : Width * Random.FRandRange(0.08f, 0.35f);
 			const FVector3f Centre(At.X, At.Y, Random.FRandRange(Variety.HeightMinCm, Variety.HeightMaxCm));
-			// Multiplies the lawn's own green into tan, brown and the odd leaf still half green.
+			// Ten times its own colour: rotted brown to dry tan, the odd one bleached and the odd one fallen green.
 			const float Age = Random.FRand();
-			const FLinearColor Own = bTwig ? FLinearColor(0.95f, 0.62f, 0.75f)
-				: FMath::Lerp(FLinearColor(1.15f, 0.95f, 0.7f), FLinearColor(2.3f, 1.25f, 1.1f), Age) * Random.FRandRange(0.7f, 1.1f);
+			const float Kind = Random.FRand();
+			const FLinearColor Own = bTwig ? FLinearColor(1.2f, 1.0f, 0.82f)
+				: Kind > 0.97f ? FLinearColor(0.85f, 1.0f, 0.42f)
+				: Kind > 0.88f ? FLinearColor(2.3f, 1.9f, 1.35f) * Random.FRandRange(0.8f, 1.0f)
+				: FMath::Lerp(FLinearColor(0.85f, 0.54f, 0.34f), FLinearColor(1.95f, 1.32f, 0.80f), Age * Age) * Random.FRandRange(0.7f, 1.1f);
 			const auto Vertex = [&](float T, float Side, float Lift)
 			{
 				const FVertexID Id = Description.CreateVertex();
@@ -1794,18 +1798,21 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 				Colours[Instance] = FVector4f(Shade, Shade, Shade, 1);
 				return Instance;
 			};
-			// A leaf outline of six points about a midrib; a twig is the same shape drawn thin.
-			const float Outline[][2] = {{0.f, 0.f}, {0.22f, 0.72f}, {0.5f, 1.f}, {0.8f, 0.55f}, {1.f, 0.f}};
+			// Half a leaf's outline about its midrib: a plain oval, or lobed as an oak's. A twig is the oval drawn thin.
+			static const TArray<FVector2f> Oval = {{0.f, 0.f}, {0.22f, 0.72f}, {0.5f, 1.f}, {0.8f, 0.55f}, {1.f, 0.f}};
+			static const TArray<FVector2f> Lobed = {{0.f, 0.03f}, {0.12f, 0.12f}, {0.24f, 0.55f}, {0.33f, 0.24f}, {0.47f, 0.95f},
+				{0.56f, 0.34f}, {0.71f, 0.85f}, {0.80f, 0.36f}, {0.91f, 0.42f}, {1.f, 0.f}};
+			const TArray<FVector2f>& Outline = !bTwig && Random.FRand() < 0.45f ? Lobed : Oval;
 			for (const float Side : {-1.f, 1.f})
 			{
-				for (int32 Step = 0; Step < 4; ++Step)
+				for (int32 Step = 0; Step + 1 < Outline.Num(); ++Step)
 				{
-					const auto Rib = [&](int32 I) { return Vertex(Outline[I][0], 0, FMath::Square(Outline[I][0] * 2 - 1)); };
-					const auto Rim = [&](int32 I) { return Vertex(Outline[I][0], Side * Outline[I][1], FMath::Square(Outline[I][0] * 2 - 1) + Outline[I][1]); };
+					const auto Rib = [&](int32 I) { return Vertex(Outline[I].X, 0, FMath::Square(Outline[I].X * 2 - 1)); };
+					const auto Rim = [&](int32 I) { return Vertex(Outline[I].X, Side * Outline[I].Y, FMath::Square(Outline[I].X * 2 - 1) + Outline[I].Y); };
 					// Both halves face up, so neither is lit as the underside.
 					const auto Face = [&](FVertexInstanceID A, FVertexInstanceID B, FVertexInstanceID C) { Side > 0 ? Description.CreatePolygon(Group, {A, B, C}) : Description.CreatePolygon(Group, {A, C, B}); };
 					if (Step > 0) Face(Rib(Step), Rim(Step), Rim(Step + 1));
-					if (Step < 3) Face(Rib(Step), Rim(Step + 1), Rib(Step + 1));
+					if (Step + 2 < Outline.Num()) Face(Rib(Step), Rim(Step + 1), Rib(Step + 1));
 				}
 			}
 		}
@@ -1995,7 +2002,7 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 		float MaxVertexDistance = 0, MaxBladeDistance = 0, MaxSpan = 0;
 		double ReferenceAreaSum = 0, RawAreaSum = 0, ActualAreaSum = 0;
 		constexpr int32 Segments = 3;
-		if (Variety.Name == FName(TEXT("litter")))
+		if (Variety.Name == FName(TEXT("litter")) || Variety.Name == FName(TEXT("fallen")))
 		{
 			AddLitter(Description, Group, Variety, ShapeRandom);
 		}
@@ -2307,6 +2314,35 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 			Wood->Constant = FLinearColor(0.125f, 0.105f, 0.086f);
 			FieldAlbedo = Wood;
 		}
+		if (Variety.Name == FName(TEXT("litter")) || Variety.Name == FName(TEXT("fallen")))
+		{
+			// So are fallen leaves their own colour, which the mesh carries tenfold. Up close a leaf has a midrib, side
+			// veins, blotches where it has begun to rot and a darker, drier rim.
+			UMaterialExpressionCustom* Dead = Node<UMaterialExpressionCustom>(Material, -350, -250);
+			Dead->OutputType = CMOT_Float3;
+			Dead->Inputs.Empty();
+			UMaterialExpressionTextureCoordinate* LeafUv = Node<UMaterialExpressionTextureCoordinate>(Material, -500, -250);
+			UMaterialExpressionTextureCoordinate* LeafAge = Node<UMaterialExpressionTextureCoordinate>(Material, -500, -200);
+			LeafAge->CoordinateIndex = 3;
+			for (const auto& Pair : {TPair<const TCHAR*, UMaterialExpression*>(TEXT("Uv"), LeafUv), TPair<const TCHAR*, UMaterialExpression*>(TEXT("Seed"), LeafAge)})
+			{
+				FCustomInput& In = Dead->Inputs.AddDefaulted_GetRef();
+				In.InputName = Pair.Key;
+				In.Input.Connect(0, Pair.Value);
+			}
+			Dead->Code = TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+#define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
+float side=abs(Uv.x*2-1);
+float big; VN(Uv*float2(3.0,4.5)+Seed.y*91.0,big); float small; VN(Uv*float2(11.0,17.0)+Seed.y*53.0,small);
+#undef VN
+#undef H
+float rib=1-smoothstep(0.03,0.09,side);
+float vein=(1-smoothstep(0.05,0.16,abs(frac((Uv.y-side*0.22)*8)-0.5)))*(1-side);
+float blotch=smoothstep(0.35,0.75,big*0.65+small*0.35);
+float tone=lerp(1.18,0.52,blotch)*(0.86+0.28*small)*(1+0.38*rib+0.20*vein)*lerp(1,0.68,smoothstep(0.65,1.0,side));
+return 0.1*tone*lerp(float3(1.04,1.0,0.94),float3(0.96,0.98,1.05),blotch);)");
+			FieldAlbedo = Dead;
+		}
 
 		// The mesh's vertex colour is how far up the blade the point is: 0 at the root, 1 at the tip.
 		UMaterialExpressionVertexColor* Along = Node<UMaterialExpressionVertexColor>(Material, -800, 400);
@@ -2530,6 +2566,24 @@ return float2(a*0.55+b*0.45,smoothstep(0.62,0.86,c*0.55+d*0.45));)");
 				WornShape = FString::Printf(TEXT("float dead=lerp(lerp(DeadMasks.r,DeadMasks.g,Condition.r),DeadMasks.b,Condition.g); float close=1-smoothstep(%.3f,%.3f,reach); stature*=lerp(1,lerp(1,%.6f,Condition.r*dead),close);\n"), Manifest.Turf.CalibrationFadeStartCm, Manifest.Turf.CalibrationFadeEndCm, Manifest.Turf.DryHeightRatio);
 				if (Variety.Name == FName(TEXT("tall"))) WornShape += FString::Printf(TEXT("stature*=lerp(1,%.6f,Condition.g*close);\n"), Manifest.Turf.EdgeMowingHeightRatio);
 			}
+			if (!LiesFlat(Variety.Name))
+			{
+				// Under trees grass is no lawn: it stands in separate tufts, longer in the blade, with leaves lying between.
+				Input(TEXT("Woods"), GrowthAt, 4);
+				WornShape += TEXT(R"(float wooded=smoothstep(0.3,0.8,Woods);
+[branch] if (wooded>0.01) {
+  float2 tq=BladeRoot.xy/58.0+0.3*float2(sin(BladeRoot.y/37.0),sin(BladeRoot.x/31.0)), tc=floor(tq); float tuft=0;
+  for(int ty=-1;ty<=1;ty++) for(int tx=-1;tx<=1;tx++) {
+    float2 at=tc+float2(tx,ty);
+    float3 h=frac(sin(float3(dot(at,float2(127.1,311.7)),dot(at,float2(269.5,183.3)),dot(at,float2(41.3,289.1))))*43758.5453);
+    float wide=h.z<0.35?0.001:lerp(0.12,0.42,h.z);
+    tuft=max(tuft,1-smoothstep(0.35,1.0,distance(at+h.xy,tq)/wide));
+  }
+  float stands=max(step(frac(Seed.g*19.3+Random*5.1),tuft),step(0.975,frac(Seed.g*23.9+Random*3.7)));
+  stature*=lerp(1,0.9+0.9*tuft,wooded); fade*=lerp(1,stands,wooded);
+}
+)");
+			}
 			Offset->Code = TEXT("float reach=distance(Root,Eye); float fade = ") + Fade + TEXT("; float spread = ") + StatureSpread + TEXT(R"(;
 float2 p = Root.xy;
 float relief = 0.65*sin(p.x*0.027+p.y*0.013)*sin(p.y*0.039-p.x*0.011);
@@ -2569,7 +2623,7 @@ float clumpHeight=1; float2 clumpLean=0;
 lean+=clumpLean;
 float stature=clamp(Growth.b*2*spread*clumpHeight,0.40,2.0);
 )") + (Variety.Name == FName(TEXT("branch")) ? TEXT("stature=1;\n") : OnWoodFloor(Variety.Name) ? TEXT("stature=spread;\n") : TEXT("")) + WornShape + TEXT(R"(
-return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) || Variety.Name == FName(TEXT("branch")) ? TEXT("0.0") : TEXT("1.0")) + TEXT(R"(,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
+return ((float3((sway+lean)*tip*)") + (Variety.Name == FName(TEXT("litter")) || Variety.Name == FName(TEXT("branch")) || Variety.Name == FName(TEXT("fallen")) ? TEXT("0.0") : TEXT("1.0")) + TEXT(R"(,0) + float3(0,0,(Here.z-BladeRoot.z)*(stature-1)+relief))*fade + (Root-Here)*(1-fade))
 ;)");
 			UMaterialExpression* FinalOffset = Offset;
 			// Leaves blow onto a path; nothing that grows stands on one.
@@ -3199,8 +3253,9 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Growth"), Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, Y - 600)),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Leaves"), Sample(Material, Leaves.Colour, LeavesRepeat, SAMPLERTYPE_Color, Y - 650)),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesTurned"), Sample(Material, Leaves.Colour, LeavesRepeat * 1.13f, SAMPLERTYPE_Color, Y - 700, 67.f)),
-						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesBroad"), Sample(Material, Leaves.Colour, LeavesRepeat / 4.3f, SAMPLERTYPE_Color, Y - 720, 23.f)),
-						TPair<const TCHAR*, UMaterialExpression*>(TEXT("FarBlend"), LawnBlend),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesBroad"), Sample(Material, Leaves.Colour, LeavesRepeat / 3.7f, SAMPLERTYPE_Color, Y - 720, 23.f)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesBroader"), Sample(Material, Leaves.Colour, LeavesRepeat / 13.f, SAMPLERTYPE_Color, Y - 740, 131.f)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Eye"), GroundEye),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
 					{
 						FCustomInput& Input = Litter->Inputs.AddDefaulted_GetRef();
@@ -3215,9 +3270,12 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 float3 leaf=lerp(Leaves,LeavesTurned,turn);
 // Leaves too small to see average to one flat tone, which reads as sand. Their heaps and hollows do not: the same scan
 // laid broad carries those, faintly underfoot and fully by the time single leaves are lost. 0.102 is the scan's mean.
-leaf*=lerp(1,clamp(dot(LeavesBroad,float3(0.3,0.6,0.1))/0.102,0.4,1.9),lerp(0.2,1.0,FarBlend));
+float away=distance(Here,Eye);
+leaf*=lerp(1,clamp(pow(dot(LeavesBroad,float3(0.3,0.6,0.1))/0.102,1.7),0.25,2.0),lerp(0.2,1.0,smoothstep(300,1200,away)));
+leaf*=lerp(1,clamp(pow(dot(LeavesBroader,float3(0.3,0.6,0.1))/0.102,1.7),0.3,1.8),smoothstep(1200,4000,away));
 // The scan is of dry leaves on a bright day; on a wood's floor they are damp, duller and part rotted.
-leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.62)*lerp(0.38,0.84,smoothstep(0.28,0.72,n+edge*0.7))*clamp(1+edge*1.3,0.6,1.45);
+// Greyed alone they would go pink: old leaves go to tan.
+leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.62)*float3(0.92,1.10,0.88)*lerp(0.36,0.76,smoothstep(0.28,0.72,n+edge*0.7))*clamp(1+edge*1.3,0.6,1.45);
 // Out in the open the bare places are trodden earth, not fallen leaves.
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
@@ -3475,6 +3533,7 @@ float patch=a*0.55+b*0.45;
 						: OnWoodFloor(Manifest.Turf.Varieties[Index].Name)
 							? *FString::Printf(TEXT("float shade=smoothstep(0.4,0.9,Woods); return shade*%s;"),
 								Manifest.Turf.Varieties[Index].Name == FName(TEXT("fern")) ? TEXT("smoothstep(0.52,0.70,patch)")
+								: Manifest.Turf.Varieties[Index].Name == FName(TEXT("fallen")) ? TEXT("(0.35+0.65*smoothstep(0.30,0.60,patch))")
 								: Manifest.Turf.Varieties[Index].Name == FName(TEXT("branch")) ? TEXT("(0.35+0.65*patch)") : TEXT("(0.15+0.85*smoothstep(0.32,0.66,patch))"))
 						: TEXT("return (0.06+0.94*smoothstep(0.52,0.68,patch))*step(0.999,Growth.r);"));
 				}
