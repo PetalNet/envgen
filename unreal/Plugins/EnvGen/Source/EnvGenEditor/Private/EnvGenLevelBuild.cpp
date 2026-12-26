@@ -1777,12 +1777,12 @@ float turn=smoothstep(0.46,0.54,lerp(lerp(H(ti),H(ti+float2(1,0)),tf.x),lerp(H(t
 			const float Length = bTwig ? Width * Random.FRandRange(2.5f, 5.f) : Width * Random.FRandRange(1.2f, 1.7f);
 			const float Half = bTwig ? 0.22f : Width / 2, Curl = bTwig ? 0.1f : Width * Random.FRandRange(0.08f, 0.35f);
 			const FVector3f Centre(At.X, At.Y, Random.FRandRange(Variety.HeightMinCm, Variety.HeightMaxCm));
-			// Ten times its own colour: rotted brown to dry tan, the odd one bleached and the odd one fallen green.
+			// Ten times its own colour: rotted brown to dry tan, the odd one bleached and the odd one still yellowing.
 			const float Age = Random.FRand();
 			const float Kind = Random.FRand();
 			const FLinearColor Own = bTwig ? FLinearColor(1.2f, 1.0f, 0.82f)
-				: Kind > 0.97f ? FLinearColor(0.85f, 1.0f, 0.42f)
-				: Kind > 0.88f ? FLinearColor(2.3f, 1.9f, 1.35f) * Random.FRandRange(0.8f, 1.0f)
+				: Kind > 0.97f ? FLinearColor(1.15f, 1.0f, 0.40f)
+				: Kind > 0.88f ? FLinearColor(1.95f, 1.5f, 0.98f) * Random.FRandRange(0.8f, 1.0f)
 				: FMath::Lerp(FLinearColor(0.85f, 0.54f, 0.34f), FLinearColor(1.95f, 1.32f, 0.80f), Age * Age) * Random.FRandRange(0.7f, 1.1f);
 			const auto Vertex = [&](float T, float Side, float Lift)
 			{
