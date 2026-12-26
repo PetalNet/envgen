@@ -3763,10 +3763,12 @@ else [branch] if (PavedShare>0.45) {
  rise=-100.0*wear.Dent(p,PavedShare,0.0015)+lerp((PavedHeight-0.5)*0.5,(StoneHeight-0.35)*3.2,broken);
 }
 else if (SoilShare>0.02) rise=((SoilHeight-0.5)*%s+wear.Lumps(p))*smoothstep(0.35,0.7,SoilShare);
-float basin=%s, earth=%s<0.5?0.0:(PavedShare>0.45?wear.Broken(p,PavedShare)*0.5:smoothstep(0.35,0.7,SoilShare)), dried=earth>0.6?wear.Dried(p,basin)*(1.0-saturate(Wet*2.5)):0.0;
+float basin=%s, earth=%s<0.5?0.0:(PavedShare>0.45?wear.Broken(p,PavedShare)*0.5:smoothstep(0.35,0.7,SoilShare)), dried=earth>0.6?wear.Dried(p,basin)*(1.0-saturate(Wet*2.5))*%s:0.0;
 rise-=dried*0.9;
 [branch] if (earth>0.05) rise+=earth*wear.Pressed(Tracks,TracksSampler,Here.xy-float2(TracksX,TracksY));
-)"), StreetscapeMask ? TEXT("Clear") : TEXT("1"), Manifest.Washes ? TEXT("lerp(2.6,0.7,smoothstep(0.3,0.7,Bed))") : TEXT("2.6"), Manifest.Basins ? *FString::Printf(TEXT("Basin*%.4f"), Manifest.BasinsFullCm) : TEXT("0.0"), StreetscapeMask ? TEXT("Clear") : TEXT("1"));
+)"), StreetscapeMask ? TEXT("Clear") : TEXT("1"), Manifest.Washes ? TEXT("lerp(2.6,0.7,smoothstep(0.3,0.7,Bed))") : TEXT("2.6"), Manifest.Basins ? *FString::Printf(TEXT("Basin*%.4f"), Manifest.BasinsFullCm) : TEXT("0.0"), StreetscapeMask ? TEXT("Clear") : TEXT("1"),
+				// Clay cracks, gravel does not: on stony desert only where water has stood and left its silt.
+				Manifest.Washes ? TEXT("smoothstep(0.6,2.0,basin)") : TEXT("1.0"));
 			if (Growth)
 			{
 				// Leaves lie a few deep on a wood's floor: curled edges stand up, and there are gaps between them.

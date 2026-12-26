@@ -252,6 +252,11 @@ void AEnvGenEnvironment::Apply()
 	{
 		if (APostProcessVolume* Post = FirstActor<APostProcessVolume>(World))
 		{
+			// An eye, or a camera on automatic, takes most of the orange out of a low sun's light: evening stays warm, but
+			// green is still green in it. Not by day, and not by moonlight, which is meant to look blue.
+			const double Low = FMath::Clamp((14.0 - Elevation) / 13.0, 0.0, 1.0) * Direct * (bMoonLeads ? 0.0 : 1.0);
+			Post->Settings.bOverride_WhiteTemp = true;
+			Post->Settings.WhiteTemp = float(FMath::Lerp(6500.0, 4300.0, Low));
 			// A camera in failing light is left under what a meter would ask for, more so the less light there is:
 			// dusk darkens by degrees from a lit street's worth of light down to moonlight, and night looks like night.
 			const double Dim = FMath::Clamp(FMath::Log2(400.0 / FMath::Max(GroundLux, 1e-4)) / FMath::Log2(400.0 / 0.3), 0.0, 1.0);

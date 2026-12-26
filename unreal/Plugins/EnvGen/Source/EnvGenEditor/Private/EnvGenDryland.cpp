@@ -303,7 +303,7 @@ return force*(float3(WindDirX,WindDirY,0)*(1.1+0.8*slow)*1.3+quick*0.55);)"), 80
 		const FString Dust = FString::Printf(TEXT(R"(// Loose stone is the bedrock the soil came from, so it leans to the soil's own colour.
 float3 earth=float3(%.4f,%.4f,%.4f);
 float bright=dot(Face,float3(0.2126,0.7152,0.0722));
-float3 stone=lerp(Face,earth*lerp(0.55,1.5,smoothstep(0.02,0.40,bright)),0.45)*lerp(0.78,1.12,Own)*lerp(float3(1.03,1.0,0.95),float3(0.96,1.0,1.04),frac(Own*5.7));
+float3 stone=lerp(Face,earth*lerp(0.50,1.35,smoothstep(0.02,0.40,bright)),0.75)*lerp(0.78,1.12,Own)*lerp(float3(1.03,1.0,0.95),float3(0.96,1.0,1.04),frac(Own*5.7));
 float3 at=fmod(Here,4096.0);
 float mottle=0.5+0.25*sin(at.x*0.31+2.0*sin(at.y*0.17))+0.25*sin(at.y*0.43+2.0*sin(at.x*0.23));
 float dust=saturate(N.z*1.4-0.3)*(0.26+0.20*mottle)*lerp(1.3,0.6,Pack.r);
@@ -314,7 +314,8 @@ return lerp(stone,earth,saturate(dust));)"), Earth.R, Earth.G, Earth.B);
 			 {TEXT("N"), Node<UMaterialExpressionVertexNormalWS>(Material, -900, 850)}}, *Dust, 0), TEXT(""), MP_BaseColor);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Bump, TEXT(""), MP_Normal);
 		UMaterialEditingLibrary::ConnectMaterialProperty(Code(Material, CMOT_Float1, {{TEXT("Pack"), Pack, 0}}, TEXT("return lerp(0.6,1.0,Pack.g);"), 500), TEXT(""), MP_Roughness);
-		UMaterialEditingLibrary::ConnectMaterialProperty(Code(Material, CMOT_Float1, {{TEXT("Pack"), Pack, 0}}, TEXT("return Pack.r;"), 600), TEXT(""), MP_AmbientOcclusion);
+		// The scan was shaded half buried, where this one may not be.
+		UMaterialEditingLibrary::ConnectMaterialProperty(Code(Material, CMOT_Float1, {{TEXT("Pack"), Pack, 0}}, TEXT("return lerp(0.7,1.0,Pack.r);"), 600), TEXT(""), MP_AmbientOcclusion);
 		UMaterialEditingLibrary::RecompileMaterial(Material);
 		return Material;
 	}
