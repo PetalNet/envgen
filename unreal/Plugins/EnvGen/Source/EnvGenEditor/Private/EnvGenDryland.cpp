@@ -482,13 +482,26 @@ bool EnvGenAddFarHills(UWorld* World, const FString& ManifestPath, TArray<UPacka
 	Material->SetUsageByFlag(MATUSAGE_Nanite, true);
 	auto* Paint = Node<UMaterialExpressionVertexColor>(Material, -900, 0);
 	auto* Here = Node<UMaterialExpressionWorldPosition>(Material, -900, 200);
-	UMaterialEditingLibrary::ConnectMaterialProperty(Code(Material, CMOT_Float3, {{TEXT("Paint"), Paint, 0}, {TEXT("Here"), Here}},
+	auto* Dry = Node<UMaterialExpressionConstant>(Material, -900, 500);
+	Dry->R = Manifest->HasField(TEXT("dryland")) ? 1.f : 0.f;
+	UMaterialEditingLibrary::ConnectMaterialProperty(Code(Material, CMOT_Float3, {{TEXT("Paint"), Paint, 0}, {TEXT("Here"), Here}, {TEXT("Eye"), Node<UMaterialExpressionCameraPositionWS>(Material, -900, 400)}, {TEXT("Dry"), Dry}},
 		TEXT(R"(#define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
 #define VN(p,o) { float2 i=floor(p), f=frac(p); f=f*f*(3-2*f); o=lerp(lerp(H(i),H(i+float2(1,0)),f.x),lerp(H(i+float2(0,1)),H(i+float2(1,1)),f.x),f.y); }
 float a; VN(Here.xy/6100.0,a); float b; VN(Here.xy/1700.0+9.0,b); float c; VN(Here.xy/620.0+31.0,c);
 #undef VN
+// Shrubs and small trees a few metres across, thicker where the land is greener, until they are too far to tell apart.
+// They darken what they cover and the bare ground between is as much paler, so the hill keeps its colour as they go.
+float seen=Dry*(1-smoothstep(300000,1000000,distance(Here,Eye))), bush=0;
+[branch] if (seen>0.01) {
+ for (int k=0;k<2;k++) {
+  float cell=k?430.0:760.0; float2 q=Here.xy/cell+k*37.0, i=floor(q); float2 id=fmod(i+8192.0,1024.0);
+  float2 at=0.25+0.5*float2(H(id+3.0),H(id+11.0));
+  float wide=0.24+0.20*H(id+7.0);
+  bush=max(bush,step(H(id),0.30+0.45*b)*(1-smoothstep(wide*0.7,wide,length(q-i-at))));
+ }
+}
 #undef H
-return pow(max(Paint.rgb,0),2.2)*(0.72+0.22*a+0.18*b+0.16*c);)"), 0), TEXT(""), MP_BaseColor);
+return pow(max(Paint.rgb,0),2.2)*(0.72+0.22*a+0.18*b+0.16*c)*lerp(float3(1,1,1),lerp(float3(1.20,1.18,1.18),float3(0.42,0.50,0.40),bush),seen);)"), 0), TEXT(""), MP_BaseColor);
 	const auto Fixed = [&](float Value, EMaterialProperty Property, int32 Y)
 	{
 		auto* Constant = Node<UMaterialExpressionConstant>(Material, -300, Y);
