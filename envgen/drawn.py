@@ -149,3 +149,14 @@ def far_ground(labels: np.ndarray, names: list[str], means: list, wood: np.ndarr
     floor = green[:, None, None] * np.asarray(WOOD_SHADE, np.float32)[:, None, None]
     colour = colour * (1 - shade) + floor * shade
     return np.clip(colour * (1 + waves(west, north, cell_m, labels.shape, TONE_WAVES, seed)), 0, 1)
+
+
+def pavement_tone(linear: np.ndarray) -> np.ndarray:
+    """The tone the ground material gives paving of this colour (EnvGenLevelBuild.cpp, the paved layer).
+
+    Asphalt measures about 0.05 new and 0.12 to 0.15 bleached; a photo reads it brighter. The far ground has to
+    make the same correction as the near ground, or a lot turns pale where the detailed tile ends.
+    """
+    linear = np.asarray(linear, dtype=np.float64)
+    luma = float(linear @ [0.2126, 0.7152, 0.0722])
+    return (luma + 0.25 * (linear - luma)) * [1.0, 1.0, 1.03] * (0.15 * (1 - np.exp(-luma / 0.15)) / max(luma, 1e-3))

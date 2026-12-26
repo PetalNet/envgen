@@ -2056,7 +2056,7 @@ static bool ProcessStreetscape(UWorld* World, const FString& ManifestPath,
 				: MakeDecalMaterial(Index, Decals.FindChecked(Item.Image), Packages, Name == TEXT("grass_paint_decal"));
 			if (!Material)
 			{
-				Error = TEXT("cannot load the engine's DitherTemporalAA function for chainlink");
+				Error = FString::Printf(TEXT("cannot make the streetscape material '%s': a scan or engine function it uses is missing"), *Name);
 				return false;
 			}
 			Materials.Add(MaterialKey, Material);

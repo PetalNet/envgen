@@ -350,3 +350,16 @@ def test_a_mast_far_narrower_than_the_tiles_trees_of_its_height_is_not_a_tree():
     assert trees.masts(np.array([True, False]), [seen, seen], 1) == [True, False]
     # A few crowns are not enough to say what is narrow.
     assert not trees.too_narrow(found[-5:])[0].any()
+
+
+def test_understory_stands_only_in_a_wood_and_comes_back_the_same():
+    shade = np.zeros((200, 200), np.float32)
+    shade[:, 100:] = 1.0  # the east half is a wood
+    plants = trees.understory(shade, 1.0, 200.0, 3)
+    assert plants == trees.understory(shade, 1.0, 200.0, 3)
+    east = np.array([plant[0] for plant in plants])
+    height = np.array([plant[2] for plant in plants])
+    assert len(plants) > 100 and east.min() >= 0
+    assert height.min() >= 0.3 and height.max() <= 4.0
+    assert trees.understory(np.zeros((50, 50)), 1.0, 50.0, 3) == []
+    assert len(trees.understory(np.ones((2000, 2000)), 1.0, 2000.0, 3)) == trees.UNDERSTORY["most"]

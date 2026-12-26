@@ -96,7 +96,7 @@ float3 Paving(float3 grey, float2 p, float share, float pixel) {
  return lerp(c,float3(0.165,0.130,0.090)*(0.7+0.6*grit),silt*0.6); }
 // The stone under the asphalt: damp and shaded at the foot of a hole's wall, paler where it is swept dry.
 float3 Under(float3 stone, float2 p) { float deep=Hole(p).x;
- float worn=dot(stone,float3(0.2126,0.7152,0.0722)); stone=lerp(float3(worn,worn,worn),stone,0.45)*float3(0.62,0.60,0.57); // Crushed road base, tarred and dirty, not beach sand.
+ float worn=dot(stone,float3(0.2126,0.7152,0.0722)); stone=lerp(float3(worn,worn,worn),stone,0.25)*float3(0.52,0.51,0.49); // Crushed road base, tarred and dirty, not beach sand.
  return stone*lerp(1.0,0.62,smoothstep(0.012,0.05,deep))*(0.82+0.36*VN(p/0.6+8.0)); }
 // The tilt of the broken surface: across and along, to add to the normal.
 float2 Tilt(float2 p, float share, float pixel) { float s=max(0.006,pixel*1.5); float h=Dent(p,share,pixel);

@@ -191,6 +191,36 @@ def draw_species(mix: list[dict], kind: str | None, height_m: float, rng: np.ran
     return candidates[int(rng.choice(len(candidates), p=weights / weights.sum()))]
 
 
+PRIOR_TRUNK_PER_HEIGHT = 0.018
+PRIOR_CROWN_RATIO = 0.5
+# Seedlings, saplings and bushes under a wood. No source sees them; how many and how tall is invented.
+UNDERSTORY = {"kind": "prior", "per_m2": 0.022, "median_height_m": 0.95, "height_spread": 0.6, "height_range_m": [0.3, 4.0],
+              "clump_m": 5.0, "edge_gain": 1.8, "most": 18000}
+
+
+def understory(shade: np.ndarray, cell_m: float, size_m: float, seed: int) -> list[list[float]]:
+    """Young growth on a wood's floor: [east, north, height, crown radius, yaw] each, metres from the tile centre.
+
+    `shade` is how deep in a wood each cell lies (turf.woodland), north up. It comes in thickets with open floor
+    between them, and thickest at the wood's edge, where the light is.
+    """
+    rng = np.random.default_rng(seed + 104729)
+    noise = ndimage.gaussian_filter(rng.standard_normal(shade.shape), UNDERSTORY["clump_m"] / cell_m)
+    noise = noise / max(float(noise.std()), 1e-6)
+    share = np.where(shade > 0, np.exp(0.9 * noise - 0.4), 0) * (1 + UNDERSTORY["edge_gain"] * np.clip(1 - shade / 0.5, 0, 1))
+    rows, columns = np.nonzero(rng.random(shade.shape) < share * UNDERSTORY["per_m2"] * cell_m**2)
+    if len(rows) > UNDERSTORY["most"]:
+        kept = np.sort(rng.choice(len(rows), UNDERSTORY["most"], replace=False))
+        rows, columns = rows[kept], columns[kept]
+    count = len(rows)
+    east = (columns + rng.random(count)) * cell_m - size_m / 2
+    north = size_m / 2 - (rows + rng.random(count)) * cell_m
+    height = np.clip(UNDERSTORY["median_height_m"] * np.exp(UNDERSTORY["height_spread"] * rng.standard_normal(count)),
+                     *UNDERSTORY["height_range_m"])
+    radius = 0.42 * height**0.8 * rng.uniform(0.8, 1.25, count)
+    return np.round(np.stack([east, north, height, radius, rng.uniform(0, 360, count)], axis=1), 3).tolist()
+
+
 def inventory(
     labels: np.ndarray,
     found: list[dict],
@@ -238,8 +268,9 @@ def inventory(
             "kind": kind or BROADLEAF,
             "kind_from": kind_from if mix or kind else "prior: broadleaf",
             "species": None,
-            "trunk_diameter_m": None,
-            "crown_ratio": None,
+            # Without a species: a typical hardwood's, so that every tree still has a trunk to walk into.
+            "trunk_diameter_m": max(PRIOR_TRUNK_PER_HEIGHT * crown["height_m"], 0.05),
+            "crown_ratio": PRIOR_CROWN_RATIO,
             "confidence": len(agreeing) / max(len(watchers), 1),
             "source": source,
             "yaw_deg": float(rng.uniform(0, 360)),

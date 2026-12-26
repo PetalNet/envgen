@@ -56,17 +56,24 @@ OPEN_STAND_CELLS = 2000
 
 def combine(lidar_m: np.ndarray | None, second_m: np.ndarray | None) -> tuple[np.ndarray, dict]:
     """Height above ground from both sources, with what each contributed. The lidar wins where it sees cover."""
+    # NaN where the lidar survey did not look: the second source alone speaks there.
+    looked = np.isfinite(lidar_m) if lidar_m is not None else None
+    if lidar_m is not None:
+        lidar_m = np.where(looked, lidar_m, 0.0)
     primary = lidar_m if lidar_m is not None else second_m
     cutoff, how = fit_cutoff(primary)
     report = {"cutoff_m": cutoff, "cutoff_from": how}
+    if looked is not None:
+        report["lidar_looked_fraction"] = float(looked.mean())
     if lidar_m is None or second_m is None:
         report["covered_fraction"] = float((primary > cutoff).mean())
         return primary.astype(np.float32), report
     in_lidar, in_second = lidar_m > cutoff, second_m > cutoff
     # The second source is a model from older imagery. It may fill out crowns the lidar saw thinly and add a
     # tree grown since the survey, but a whole stand where the lidar found open ground all around is overruled.
-    near = ndimage.gaussian_filter(in_lidar.astype(np.float32), OPEN_REACH_CELLS) >= OPEN_COVER_SHARE
-    stands, count = ndimage.label(in_second & ~in_lidar & ~near)
+    reached = np.maximum(ndimage.gaussian_filter(looked.astype(np.float32), OPEN_REACH_CELLS), 1e-3)
+    near = ndimage.gaussian_filter(in_lidar.astype(np.float32), OPEN_REACH_CELLS) / reached >= OPEN_COVER_SHARE
+    stands, count = ndimage.label(in_second & ~in_lidar & ~near & looked)
     sizes = np.bincount(stands.ravel(), minlength=count + 1)
     sizes[0] = 0
     overruled = (sizes >= OPEN_STAND_CELLS)[stands]

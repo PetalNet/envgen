@@ -60,7 +60,7 @@ from .site import (
 
 # Part of every stage key. Bump it by hand when a code change alters a stage's output for the same
 # inputs (frame.py and the resampling included); nothing detects that automatically.
-PIPELINE_VERSION = 21
+PIPELINE_VERSION = 23
 
 GROWTH_CONTROL_FILES = (
     "turf_growth.png", "turf_condition.png", "turf_colour_condition.png", "turf_near_condition.png",
@@ -335,7 +335,7 @@ def build_trees(
         covers["survey"] = np.where(inside, above > cutoff, np.nan)
         seen_by["survey"] = adds
     if lidar_height is not None:
-        covers["lidar"] = (lidar_height > cutoff).astype(np.float32)
+        covers["lidar"] = np.where(np.isfinite(lidar_height), lidar_height > cutoff, np.nan).astype(np.float32)
         seen_by["lidar"] = lidar_height > cutoff
     if canopy:
         second, _ = _fill_gaps(_on_grid(canopy, site.crs, tile, Resampling.bilinear)[0], "canopy height")
@@ -391,8 +391,11 @@ def build_trees(
     overlaps = trees.crowns_overlapping_buildings(records, footprints or [], tile.centre)
     report["not_trees"]["crown_overlaps_buildings"] = sum(overlaps)
     records = [tree for tree, overlap in zip(records, overlaps, strict=True) if not overlap]
+    # Young growth stands where the canopy is a wood's, not a lone tree's or a roof's.
+    young = trees.understory(turf.woodland(np.where(vegetated, height, 0), lidar.CELL_M), lidar.CELL_M, tile.size_m, site.seed)
     (out / "trees.json").write_text(
-        json.dumps({"columns": trees.COLUMNS, "trees": [[tree[name] for name in trees.COLUMNS] for tree in records]})
+        json.dumps({"columns": trees.COLUMNS, "trees": [[tree[name] for name in trees.COLUMNS] for tree in records],
+                    "understory": young})
     )
     count = lambda field: {
         str(value): sum(tree[field] == value for tree in records) for value in sorted({tree[field] for tree in records}, key=str)
@@ -414,6 +417,7 @@ def build_trees(
         "files": ["trees.json"],
         "file": "trees.json",
         "count": len(records),
+        "understory": len(young),
         "by_source": count("source"),
         "by_kind": count("kind"),
         "by_kind_from": count("kind_from"),
@@ -1052,7 +1056,8 @@ def build_macro_colour(
             surface.apply_curve(colour, curves[layer["name"]]) for colour, layer in zip(passed, layers, strict=True)
         ]
         for index, layer in enumerate(layers):
-            if reflectance and layer["name"] in surface.SEASONAL:
+            # A class with no pixel of its own on the raster has nothing there to follow: those pixels are crowns.
+            if reflectance and layer["name"] in surface.SEASONAL and curves[layer["name"]].get("pixels", 1):
                 by_class[index], measured[layer["name"]] = _measured_colour(
                     by_class[index], shares[index], sunlit, tile, crs, reflectance, reflectance_bands, sigma * spacing
                 )
@@ -1582,6 +1587,8 @@ def build_context(
         means = [layer.get("mean_linear_rgb") or linear[:, labels == index].mean(axis=1) if (labels == index).any()
                  else layer.get("mean_linear_rgb") or linear.reshape(3, -1).mean(axis=1)
                  for index, layer in enumerate(classes["layers"])]
+        if surface.PAVED in names:
+            means[names.index(surface.PAVED)] = drawn.pavement_tone(means[names.index(surface.PAVED)])
         if surface.PAVED in names and surface.GRASS in names:
             field = drawn.dry_fields(linear, labels == names.index(surface.PAVED), pixel)
             labels = np.where(field, len(names), labels)
