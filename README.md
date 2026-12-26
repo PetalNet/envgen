@@ -210,6 +210,8 @@ uv run envgen roads site.json --out roads.json --osm osm.json   # OSM roads as a
 - `sources.imagery.bands` is optional: which band holds what, as 1-based numbers, for a raster whose own tags do
   not say (`{"red": 1, "green": 2, "blue": 3, "nir": 4}`). Without it the first three bands are red, green and
   blue. Naming a near-infrared band changes how vegetation is found (see Surface classes).
+- `sources.vegetation` is optional: a two-band raster in the site's CRS, centred on the tile, of LANDFIRE's vegetation
+  type and cover codes. It decides whether the tile is dry land and what grows there (see Desert, scrub and steppe).
 - `sources.buildings` is optional: building footprints as one GeoJSON in WGS84 (`"kind": "file"`), each feature
   with optional `height_m`, `num_floors`, `id` and `dataset` properties. It needs `sources.lidar` or
   `sources.canopy_height`, because the cover stage is what hides the roofs from the ground. The site's tools make it from Overture Maps'
@@ -399,6 +401,27 @@ only where a newer source looks, and the level build does not read confidence, s
 Smoothing, prominence, the 4 m2 minimum, the half-crown rule for "seen" and the two deviations are set by hand
 and listed in `build.json` under `trees.settings`.
 
+### Desert, scrub and steppe
+
+The engine ships broadleaf trees and conifers, and neither grows in a desert. Where [LANDFIRE](https://www.landfire.gov/)
+(public domain, 30 m) says that at least half of a tile's open land is a dry community, `dryland.py` takes over from
+the lawn, wood and tree stages:
+
+- **Plants.** `plants.py` grows each species as geometry, with no picture cards: saguaro, barrel cactus, cholla,
+  prickly pear, ocotillo, yucca, palo verde, mesquite, juniper, creosote, bursage, brittlebush, sagebrush, saltbush and
+  bunch grass. Ribs, spines, twigs and leaves are all surfaces. Shapes and colours are priors from descriptions of the
+  species. Shrubs turn to volume in the distance (Nanite voxels), so they neither thin out nor pop.
+- **What stands where.** Each community has its own list of plants per hectare, a prior scaled by LANDFIRE's measured
+  cover. Mesquite crowds the banks of washes, ocotillo and saguaro favour rocky slopes, creosote the flats, and a young
+  saguaro stands under a nurse tree. Lidar crowns on the tile become trees of that community at their measured height.
+- **Washes** follow the drainage of the terrain. The bed is pale sand and gravel with nothing growing in it.
+- **Stones.** Groups of loose stones and single boulders are Poly Haven scans (`rocks.py` converts them), thicker on
+  slopes and dusted with the colour of the ground they lie on. The ground itself wears a stonier scan.
+- Plants and boulders go on into the surround, fewer with distance, so far hills are not bare.
+
+Elsewhere the source is skipped and nothing changes. The manifest's `dryland` block records the communities found, the
+number of plants and the priors.
+
 ### Albedo and light
 
 The photo records ground lit by the sun and sky of the day. `build.json` `surface.albedo` is one scale that
@@ -467,9 +490,9 @@ Limits:
 
 ### Ground materials and grass
 
-`unreal/materials.json` names one scanned CC0 material per class (Poly Haven, 1K: base colour, normal, roughness,
+`unreal/materials.json` names one scanned CC0 material per class (Poly Haven, 4K: base colour, normal, roughness,
 height), with a pinned URL and MD5 for every file and the ground one repeat covers. `unreal/fetch-materials.ps1`
-downloads them once and checks the hashes; about 10 MB. Nothing is stored in git.
+downloads them once and checks the hashes; about 440 MB with the rocks. Nothing is stored in git.
 
 The Landscape material height-blends the classes. The colour it draws is made, not photographed (`drawn.py`): grass
 keeps its measured mean colour, a measured trend over 45 m and unevenness made from noise, written as
@@ -818,7 +841,10 @@ that class's material. No vehicle meshes are generated.
   not. A lower, plain mass deep in woods closes the view between stems. They cast no shadow.
   Flat roofs use registered imagery without the ground's low-pass filter. Walls use a uniform albedo prior; sloped canopy faces blend the image with their patch colour.
   The receipt checks the compiled mesh's texture coordinates against its position to within 1 cm. Primary tree crowns that overlap building footprints are excluded.
-- The **horizon** is a flat plane 50 km across with no collision, a metre under the lowest point of the
+- Past the surround the **far hills** are the real land out to 32 km (`envgen/horizon.py`), from the same elevation
+  service at 32 m and then 128 m, dropped by the earth's curve and coloured from the surround's own drawn tones. A map built
+  from a team's own elevation file has none, as the file ends where they surveyed.
+- The **horizon** behind them is a flat plane 90 km across with no collision, a metre under the lowest point of the
   outermost surface, in that surface's mean colour. Without it the sky's empty lower half shows as a blue
   band past the surround. There is no distance fog: on 5.8.4 with exponential height fog everything past
   about 2 km, the plane included, drew dark navy, and planes of 100 km or more did not draw at all.

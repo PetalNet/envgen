@@ -30,6 +30,7 @@ from . import (
     frame,
     drawn,
     grain,
+    horizon,
     lidar,
     lie,
     light,
@@ -1623,6 +1624,67 @@ def build_context(
     }
 
 
+def build_dryland_for(site: Site, out: Path, manifest: dict, stages: dict, sources: dict, lots: list) -> dict | None:
+    """Desert, scrub and steppe: their own plants and stones, where LANDFIRE says the tile is such land (dryland.py)."""
+    from . import dryland, plants
+
+    tile = site.tile
+    path = Path(site.vegetation.location)
+    sources["vegetation"] = {"kind": "file", "license": site.vegetation.license, "date": site.vegetation.date, "bytes_fetched": 0,
+                             "path": str(path), "sha256": sha256_file(path)} | site.vegetation.delivery_terms()
+    with rasterio.open(path) as source:
+        codes, cover = source.read()
+        cell_m = source.transform.a
+    share = dryland.tile_share(codes, cell_m, tile.size_m)
+    if share < dryland.DRY_SHARE:
+        return None
+    landscape, context = manifest["landscape"], manifest.get("context")
+    street, housing, inventory = (manifest.get(name) for name in ("streetscape", "buildings", "trees"))
+    mask = out / street["grass_mask"] if street and street.get("grass_mask") else None
+
+    def compute() -> dict:
+        size = round(tile.size_m)
+        clear = np.zeros((size, size), bool)
+        if mask:
+            # The mask runs east by row and north by column, and is dark where a road or a lot lies.
+            north_up = np.asarray(Image.open(mask).convert("L")).T[::-1]
+            clear |= _sample_cells(north_up, size) < 128
+        shapes = [Polygon(ring) for ring in lots]
+        if housing:
+            shapes += [Polygon(building["rings"][0]).buffer(1.5) for building in json.loads((out / housing["file"]).read_text())["buildings"]]
+        if shapes:
+            corner = from_origin(-tile.size_m / 2, tile.size_m / 2, tile.size_m / size, tile.size_m / size)
+            clear |= rasterize(shapes, out_shape=clear.shape, transform=corner).astype(bool)
+        records = []
+        if inventory:
+            held = json.loads((out / inventory["file"]).read_text())
+            records = [dict(zip(held["columns"], row, strict=True)) for row in held["trees"]]
+        ground, _, surface_at, slopes = dryland.survey(
+            codes, cover, cell_m, dryland._surface(landscape, out), tile.quad_m,
+            dryland._surface(context, out) if context else None, site.context_size_m / CONTEXT_QUADS if context else 0.0, clear)
+        made = dryland.write(out, ground, tile.size_m, records, surface_at, slopes, site.seed)
+        rest = made.pop("trees_elsewhere")
+        if inventory:
+            # A crown on dry land is drawn as a plant of that land; the engine's own trees keep the others.
+            (out / "trees_elsewhere.json").write_text(json.dumps(
+                {"columns": held["columns"], "trees": [[tree[name] for name in held["columns"]] for tree in rest], "understory": []}))
+            made["files"].append("trees_elsewhere.json")
+        return made
+
+    stages["dryland"] = _cached(out, "dryland", _stage_key(
+        dryland.VERSION, sha256_file(Path(dryland.__file__)), sha256_file(Path(plants.__file__)), sources["vegetation"]["sha256"],
+        sha256_file(out / landscape["heightmap"]), sha256_file(out / context["heightmap"]) if context else None,
+        *[sha256_file(path) if path else None for path in (
+            mask, out / housing["file"] if housing else None, out / inventory["file"] if inventory else None)],
+        lots, site.seed), compute)
+    if inventory:
+        manifest["trees"]["file"] = "trees_elsewhere.json"
+    for layer in manifest["surface"]["layers"]:
+        if layer["name"] == surface.SOIL:
+            layer["scan"] = "stony"
+    return {key: value for key, value in stages["dryland"].items() if key not in ("files", "cached")} | {"share": share}
+
+
 def georeference(site: Site, origin_height_m: float) -> dict:
     east, north = site.tile.centre
     lon, lat = transform(site.crs, "EPSG:4326", [east], [north])
@@ -2260,6 +2322,8 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
         def build_street():
             areas = [f for f in streetscape_inventory.features if f["type"] == "parking_area"]
             names = [layer["name"] for layer in classes["layers"]]
+            areas = streetscape.paved_lots(
+                areas, read_weights(out, classes["layers"])[names.index(surface.PAVED)] if surface.PAVED in names else None, tile)
             if areas:
                 with rasterio.open(clean) as raster:
                     detail_photo = surface.to_linear(raster.read())
@@ -2306,7 +2370,7 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             out,
             "streetscape",
             _stage_key(
-                "streetscape-8",
+                "streetscape-9",
                 grid,
                 sha256_file(clean),
                 [sha256_file(out / layer["file"]) for layer in classes["layers"]],
@@ -2491,6 +2555,33 @@ def build(site_path: Path, out: Path, cache: Path | None = None, *, internal_bui
             key: value for key, value in geometry.items() if key not in ("files", "cached")
         }
         artifacts += geometry["files"]
+
+    dry = None
+    if site.vegetation:
+        lots = [f["ring"] for f in streetscape_inventory.features if f["type"] == "parking_area"] if site.streetscape else []
+        dry = build_dryland_for(site, out, manifest, stages, sources, lots)
+        if dry:
+            manifest["dryland"] = dry
+            artifacts += stages["dryland"]["files"]
+
+    if "horizon_far" in sources:
+        def build_horizon():
+            heights = []
+            for name, (reach, step) in (("horizon_near", horizon.NEAR), ("horizon_far", horizon.FAR)):
+                east, north = tile.centre
+                raw = _warp(Path(sources[name]["path"]), site.crs, east - reach, north + reach, step, round(2 * reach / step) + 1,
+                            Resampling.bilinear)[0]
+                heights.append(_fill_gaps(raw, "elevation")[0])
+            drawn_colour = np.asarray(Image.open(out / manifest["context"]["colour"]).convert("RGB"))
+            return horizon.build(*heights, site.context_size_m / 2, elevation["origin_height_m"],
+                                 surface.to_linear(np.moveaxis(drawn_colour, -1, 0)), dry is not None, site.seed, out)
+
+        stages["horizon"] = _cached(out, "horizon", _stage_key(
+            grid, site.crs, site.context_size_m, horizon.VERSION, sha256_file(Path(horizon.__file__)), elevation["origin_height_m"],
+            [sources[name]["sha256"] for name in ("horizon_near", "horizon_far")],
+            sha256_file(out / manifest["context"]["colour"]), dry is not None, site.seed), build_horizon)
+        manifest["horizon"] = {key: value for key, value in stages["horizon"].items() if key not in ("files", "cached")}
+        artifacts += stages["horizon"]["files"]
 
     manifest["artifacts"] = {name: sha256_file(out / name) for name in artifacts}
     manifest["stages_reused"] = [name for name, stage in stages.items() if stage["cached"]]

@@ -17,6 +17,7 @@ import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import numpy as np
 from pyproj import Transformer
 
 from .acquire import USER_AGENT
@@ -39,7 +40,7 @@ STEP_M = 63.0
 # One Landscape holds a tile up to this side at half a metre. Larger maps are several tiles.
 MAX_TILE_M = 1008.0
 # What a resolve finds; a site resolved by an earlier version is resolved again. 2: the growing season's greenness.
-VERSION = 5
+VERSION = 6
 # The coarse surround is this many times the tile's side.
 CONTEXT_FACTOR = 4
 
@@ -309,6 +310,37 @@ def fetch_roads(crs: str, west: float, south: float, side: float, target: Path, 
     }
 
 
+VEGETATION = "https://lfps.usgs.gov/arcgis/rest/services/Landfire_LF2024/LF2024_{}_CONUS/ImageServer/exportImage"
+VEGETATION_CELL_M = 10.0
+
+
+def fetch_vegetation(crs: str, centre: tuple[float, float], half: float, target: Path, get=_get) -> dict | None:
+    """The plant community and its cover around a point: LANDFIRE's type and cover codes, as two bands of one raster."""
+    import rasterio
+    from rasterio.io import MemoryFile
+
+    from .dryland import CODES
+
+    cells = 2 * math.ceil(half / VEGETATION_CELL_M)
+    reach = cells * VEGETATION_CELL_M / 2
+    west, south, east, north = centre[0] - reach, centre[1] - reach, centre[0] + reach, centre[1] + reach
+    code = crs.split(":")[1]
+    bands = []
+    for product in ("EVT", "EVC"):
+        query = {"bbox": f"{west},{south},{east},{north}", "bboxSR": code, "imageSR": code, "size": f"{cells},{cells}",
+                 "format": "tiff", "pixelType": "S16", "interpolation": "RSP_NearestNeighbor", "f": "image"}
+        with MemoryFile(get(VEGETATION.format(product) + "?" + urllib.parse.urlencode(query))) as held, held.open() as source:
+            bands.append(source.read(1))
+    if not np.isin(bands[0], list(CODES)).any():
+        return None  # nowhere dry: the trees and turf every map has serve this one
+    with rasterio.open(target, "w", driver="GTiff", width=cells, height=cells, count=2, dtype="int16", crs=crs,
+                       transform=rasterio.transform.from_origin(west, north, VEGETATION_CELL_M, VEGETATION_CELL_M)) as out:
+        out.write(np.stack(bands).astype(np.int16))
+    return {"kind": "file", "path": target.name, "license": "LANDFIRE LF2024, USGS and USDA Forest Service, public domain",
+            "date": "LANDFIRE 2024 existing vegetation type and cover", "attribution": "LANDFIRE, U.S. Geological Survey and USDA Forest Service",
+            "license_url": "https://www.landfire.gov/"}
+
+
 def resolve(
     lat: float, lon: float, size_m: float, name: str, out: Path, *, target_date: str, seed: int = 1,
     cache: Path | None = None, layers: frozenset[str] = frozenset({"buildings", "reflectance", "roads"}), log=print,
@@ -358,6 +390,8 @@ def resolve(
 
     optional("lidar", lambda: find_lidar(lat, lon, cache))
     optional("canopy_height", lambda: find_canopy(lat, lon))
+    optional("vegetation", lambda: fetch_vegetation(
+        crs, (east, north), half * (CONTEXT_FACTOR if surround else 1.0), out / "vegetation.tif"))
     if "reflectance" in layers:
         from .reflectance import fetch_reflectance
 

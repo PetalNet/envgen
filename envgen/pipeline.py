@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from . import resolve as resolving
+from . import rocks
 from .site import SiteError
 
 STAGES = ("resolve", "data", "level", "capture", "package")
@@ -205,6 +206,7 @@ def run(
         started = time.time()
         say(f"[level] building the level with {engine_root.name} (log: {log})")
         _powershell(UNREAL / "fetch-materials.ps1", "-Directory", str(materials), log=log)
+        rocks.convert(Path(materials))
         arguments = ["-EngineRoot", str(engine_root), "-WorkDir", str(job.host), "-Manifest", str(job.build_json),
                      "-Materials", str(materials), "-TimeoutSeconds", "14400"]
         if restricted or not distributable:
@@ -308,6 +310,7 @@ def run_world(
                     say(f"[tile {number}/{len(order)} {tile['id']}] level")
                     if not compiled:
                         _powershell(UNREAL / "fetch-materials.ps1", "-Directory", str(materials), log=log)
+                        rocks.convert(Path(materials))
                     arguments = ["-EngineRoot", str(engine_root), "-WorkDir", str(job.host), "-Manifest",
                                  str(build_dir / "build.json"), "-Materials", str(materials), "-Tile", tile["id"],
                                  "-TimeoutSeconds", "14400", "-InternalBuild"]

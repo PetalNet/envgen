@@ -1191,6 +1191,26 @@ def _car_look(rng):
     return {"colour": names[int(rng.choice(len(names), p=weights))], "tall": bool(rng.random() < CAR_TALL_SHARE)}
 
 
+# A mapped lot whose ground is less paved than this is a dirt one: nobody painted stalls on it. Hand-set.
+PAVED_LOT_SHARE = 0.35
+
+
+def paved_lots(areas, paved, tile):
+    """The lots the imagery shows as paved. `paved` is the class's north-up weight over the tile, or None for no such class."""
+    if paved is None:
+        return []
+    from rasterio.features import rasterize
+    from rasterio.transform import from_origin
+
+    corner = from_origin(-tile.size_m / 2, tile.size_m / 2, tile.size_m / paved.shape[1], tile.size_m / paved.shape[0])
+    kept = []
+    for area in areas:
+        inside = rasterize([Polygon(area["ring"])], out_shape=paved.shape, transform=corner, all_touched=True).astype(bool)
+        if inside.any() and paved[inside].mean() >= PAVED_LOT_SHARE:
+            kept.append(area)
+    return kept
+
+
 def lot_dressing(areas, details, photo, tile, *, sun=None, lamps=(), origins=ORIGINS):
     """Props for flat parking lots, each tagged with its origin.
 
