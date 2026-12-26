@@ -3199,6 +3199,8 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Growth"), Sample(Material, Growth, Quads, SAMPLERTYPE_LinearColor, Y - 600)),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Leaves"), Sample(Material, Leaves.Colour, LeavesRepeat, SAMPLERTYPE_Color, Y - 650)),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesTurned"), Sample(Material, Leaves.Colour, LeavesRepeat * 1.13f, SAMPLERTYPE_Color, Y - 700, 67.f)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("LeavesBroad"), Sample(Material, Leaves.Colour, LeavesRepeat / 4.3f, SAMPLERTYPE_Color, Y - 720, 23.f)),
+						TPair<const TCHAR*, UMaterialExpression*>(TEXT("FarBlend"), LawnBlend),
 						TPair<const TCHAR*, UMaterialExpression*>(TEXT("Here"), GroundPosition)})
 					{
 						FCustomInput& Input = Litter->Inputs.AddDefaulted_GetRef();
@@ -3211,8 +3213,11 @@ return Base*(1-0.46*damp)*lerp(float3(1,1,1),float3(1.03,0.99,0.93),saturate(dam
 					Litter->Code = FString(EnvGenWoodFloor) + TEXT(R"(float luma=dot(Pattern,float3(0.3,0.6,0.1));
 // Last year's leaves, scanned: damp and dark in one place, dry and pale in the next.
 float3 leaf=lerp(Leaves,LeavesTurned,turn);
+// Leaves too small to see average to one flat tone, which reads as sand. Their heaps and hollows do not: the same scan
+// laid broad carries those, faintly underfoot and fully by the time single leaves are lost. 0.102 is the scan's mean.
+leaf*=lerp(1,clamp(dot(LeavesBroad,float3(0.3,0.6,0.1))/0.102,0.4,1.9),lerp(0.2,1.0,FarBlend));
 // The scan is of dry leaves on a bright day; on a wood's floor they are damp, duller and part rotted.
-leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.85)*lerp(0.38,0.84,smoothstep(0.28,0.72,n+edge*0.7))*clamp(1+edge*1.3,0.6,1.45);
+leaf=lerp(dot(leaf,float3(0.3,0.6,0.1)),leaf,0.62)*lerp(0.38,0.84,smoothstep(0.28,0.72,n+edge*0.7))*clamp(1+edge*1.3,0.6,1.45);
 // Out in the open the bare places are trodden earth, not fallen leaves.
 leaf=lerp(leaf,lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5),smoothstep(0.3,0.8,Growth.g));
 // Sward in a wood's shade is marked by a height below any open turf: thin, dull, and half hidden by litter,
@@ -3223,7 +3228,7 @@ float3 dull=lerp(leaf,lawnLuma*float3(0.95,1.0,0.55),0.2);
 // No tuft roots until the growth map is whole again, a stride out from a bare spot: earth shows as far as that,
 // and thins into the sward along a line as ragged as the grass.
 float thin=1-Growth.r;
-float trodden=smoothstep(0.03,0.30,thin+edge*0.55*saturate(thin*12))*smoothstep(0.55,0.75,Growth.g/max(thin,0.02))*(1-Woods);
+float trodden=smoothstep(0.003,0.12,thin+edge*0.3*saturate(thin*12))*smoothstep(0.55,0.75,Growth.g/max(thin,0.004))*(1-Woods);
 float3 earth=lerp(float3(0.120,0.092,0.062),float3(0.170,0.133,0.092),n)*clamp(1+(luma-1)*1.2,0.5,1.5);
 return lerp(lerp(lerp(Lawn,dull,shaded),leaf,wood),lerp(earth,lawnLuma*float3(0.95,1.0,0.55),0.2*n),trodden);)");
 					SurfaceAlbedo = Litter;
@@ -3262,7 +3267,17 @@ return lerp(lerp(lerp(Lawn,dull,shaded),leaf,wood),lerp(earth,lawnLuma*float3(0.
 					Input.Input.Connect(0, Pair.Value);
 				}
 				// Where the colour is the turned scan this tilt is not its own, so it is held back there.
-				Curled->Code = FString(EnvGenWoodFloor) + TEXT("return normalize(lerp(Lawn,float3(Leaf.xy*lerp(1.3,0.5,turn),Leaf.z),leafy));");
+				Curled->Code = FString(EnvGenWoodFloor) + TEXT(R"(float2 lean=0;
+// Leaves lie over roots, stones and hollows, so the floor is uneven by a few centimetres every stride and
+// catches the light unevenly at any distance.
+[branch] if (leafy>0.01) {
+ #define H(q) frac(sin(dot(q,float2(127.1,311.7)))*43758.5453)
+ for(int k=0;k<2;k++){ float size=k==0?95.0:31.0; float2 q=Here.xy/size+17.0*k; float2 j=floor(q), g=frac(q);
+  float2 u=g*g*(3-2*g), du=6*g*(1-g); float a=H(j), b=H(j+float2(1,0)), c=H(j+float2(0,1)), d=H(j+float2(1,1));
+  lean-=(k==0?13.0:5.0)/size*du*float2(lerp(b-a,d-c,u.y),lerp(c-a,d-b,u.x)); }
+ #undef H
+}
+return normalize(lerp(Lawn,float3(Leaf.xy*lerp(1.3,0.5,turn)+lean,Leaf.z),leafy));)");
 				NormalNear = Curled;
 			}
 			if (BrokenShare)
